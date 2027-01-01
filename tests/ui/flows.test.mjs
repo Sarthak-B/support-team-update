@@ -11,7 +11,9 @@ import { label } from '../../core/records.mjs';
 import { FakeGitHub } from './github.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '../..');
-const HTML = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8'); const EMBED = fs.readFileSync(path.join(ROOT, 'embed.html'), 'utf8');
+const HTML = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8'); 
+// FlexiFunnels drops comments and joins the code into one line when it publishes
+const EMBED = fs.readFileSync(path.join(ROOT, 'embed.html'), 'utf8').replace(/<!--[\s\S]*?-->/g, '').replace(/\s+/g, ' ').replace(/= (['"])/g, '=$1');
 const PAT = 'github_pat_testtesttesttesttest'; const CLAUDE = `sk-ant-oat01-${'x'.repeat(40)}`; const CODE = 'Mango Tree 2027 Delhi'; const ADMIN = 'only-arman-9';
 const EVENT = `<!doctype html><title>Sample Workshop</title><h1>Sample Workshop with Sir</h1><p>Live on <b>9th January</b> at 7:30 PM IST</p><div>Workshop pass price ₹499<br>Includes the replay for 7 days</div><p>Free bonus checklist for everyone who registers</p><a href="#form">Reserve my seat</a>`;
 const VTT = 'WEBVTT\n\n1\n00:00:05.000 --> 00:00:09.000\nSaurabh Bhatnagar: Welcome to the workshop everyone\n\n2\n00:40:00.000 --> 00:40:09.000\nSaurabh Bhatnagar: Jo aaj live attend kar rahe hain unko Studio 6 months free milega.\n\n3\n00:40:20.000 --> 00:40:29.000\nSaurabh Bhatnagar: Storage ka paisa aapko khud dena hoga.\n';

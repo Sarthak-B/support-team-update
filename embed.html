@@ -1,25 +1,14 @@
-<!-- Support Desk for FlexiFunnels.
-     Paste this whole block ONCE into a Custom Code element on an empty FlexiFunnels page and publish it.
-     Every time the page opens it loads the newest dashboard from GitHub, so you never paste it again.
-     For a nice preview when the page link is shared, also set the title, description and image in the page's SEO settings. -->
-<meta property="og:type" content="website">
-<meta property="og:site_name" content="FlexiFunnels">
-<meta property="og:title" content="Support Desk | FlexiFunnels">
-<meta property="og:description" content="What was said live, what the page says and what the team confirmed, in one reply.">
-<meta property="og:image" content="https://raw.githubusercontent.com/Sarthak-B/support-team-update/main/og-image.png">
-<meta property="og:image:width" content="1200">
-<meta property="og:image:height" content="630">
-<meta name="twitter:card" content="summary_large_image">
-<div id="support-desk-root"><div id="sd-loading">Opening the Support Desk</div></div>
+<!-- Support Desk for FlexiFunnels. Paste this whole block ONCE into a Custom Code element on an empty page, then publish.
+     Every time the page opens it loads the newest dashboard from GitHub, so you never paste it again. -->
+<div id="support-desk-root"></div>
 <style>
   html, body { margin: 0 !important; padding: 0 !important; overflow: hidden !important; background: #07170e !important; }
   #support-desk-root { position: fixed !important; top: 0 !important; left: 0 !important; right: 0 !important; bottom: 0 !important; width: 100vw !important; height: 100vh !important; height: 100dvh !important; max-width: none !important; max-height: none !important; margin: 0 !important; padding: 0 !important; transform: none !important; z-index: 2147483000 !important; background: #07170e !important; display: block !important; }
   #support-desk-root > iframe { position: absolute !important; top: 0 !important; left: 0 !important; width: 100% !important; height: 100% !important; max-width: none !important; max-height: none !important; min-width: 0 !important; margin: 0 !important; padding: 0 !important; border: 0 !important; display: block !important; background: #07170e !important; transform: none !important; }
-  #sd-loading { position: absolute; top: 0; left: 0; right: 0; bottom: 0; display: flex; flex-direction: column; gap: 16px; align-items: center; justify-content: center; text-align: center; padding: 24px; color: #a0bbab; font: 500 15px/1.6 system-ui, sans-serif; }
-  #sd-loading button { padding: 11px 20px; border: 0; border-radius: 12px; background: #2acd4f; color: #04140a; font: 700 15px/1.3 system-ui, sans-serif; cursor: pointer; }
+  #sd-note { position: absolute; top: 0; left: 0; right: 0; bottom: 0; display: flex; flex-direction: column; gap: 16px; align-items: center; justify-content: center; text-align: center; padding: 24px; color: #a0bbab; font: 500 16px/1.6 system-ui, sans-serif; }
+  #sd-note button { min-height: 46px; padding: 0 22px; border: 0; border-radius: 12px; background: #2acd4f; color: #04140a; font: 700 15px/1.3 system-ui, sans-serif; cursor: pointer; }
 </style>
 <script>
-/* Safe for page builders that squash code onto one line: only block comments, and every statement ends with a semicolon. */
 (function () {
   var REPO = 'Sarthak-B/support-team-update';
   var root = document.getElementById('support-desk-root');
@@ -27,36 +16,37 @@
   root.setAttribute('data-ready', '1');
   /* leave any builder section that would clip or shrink it */
   if (root.parentNode !== document.body) { document.body.appendChild(root); }
-  var robots = document.createElement('meta'); robots.name = 'robots'; robots.content = 'noindex,nofollow'; document.head.appendChild(robots);
   document.title = 'Support Desk | FlexiFunnels';
+  var robots = document.createElement('meta'); robots.name = 'robots'; robots.content = 'noindex,nofollow'; document.head.appendChild(robots);
 
-  function get(url, headers) {
-    return fetch(url, { cache: 'no-store', headers: headers || {} }).then(function (r) { return r.ok ? r.text() : ''; }).catch(function () { return ''; });
+  function note(text, again) {
+    var box = document.createElement('div'); box.id = 'sd-note';
+    var line = document.createElement('div'); line.textContent = text; box.appendChild(line);
+    if (again) { var b = document.createElement('button'); b.type = 'button'; b.textContent = 'Try again'; b.onclick = load; box.appendChild(b); }
+    root.textContent = ''; root.appendChild(box);
   }
-  function good(t) { return !!t && t.indexOf('data-app="support-desk"') !== -1 && t.indexOf('</html>') !== -1; }
+  function get(url, headers) {
+    var stop = new AbortController(); var timer = setTimeout(function () { stop.abort(); }, 12000);
+    return fetch(url, { cache: 'no-store', headers: headers, signal: stop.signal }).then(function (r) { return r.ok ? r.text() : ''; }).catch(function () { return ''; }).then(function (t) { clearTimeout(timer); return t; });
+  }
+  function good(t) { return t.indexOf('data-app="support-desk"') > -1 && t.indexOf('</ht' + 'ml>') > -1; }
   /* the frame shares this page's address, so sign-in, copy buttons and the back button work */
   function show(html) {
-    var icon = html.match(/<link rel="icon" href="([^"]+)"/);
+    var icon = (html.split('rel="icon" href="')[1] || '').split('"')[0];
     if (icon) {
-      [].forEach.call(document.querySelectorAll('link[rel~="icon"]'), function (l) { l.parentNode.removeChild(l); });
-      var l = document.createElement('link'); l.rel = 'icon'; l.href = icon[1]; document.head.appendChild(l);
+      [].forEach.call(document.querySelectorAll('link[rel~="icon"]'), function (old) { old.parentNode.removeChild(old); });
+      var l = document.createElement('link'); l.rel = 'icon'; l.href = icon; document.head.appendChild(l);
     }
-    var f = document.createElement('iframe');
-    f.title = 'Support Desk';
-    f.setAttribute('allow', 'clipboard-read; clipboard-write');
-    f.srcdoc = html;
-    root.innerHTML = '';
-    root.appendChild(f);
+    var f = document.createElement('iframe'); f.title = 'Support Desk'; f.setAttribute('allow', 'clipboard-read; clipboard-write'); f.srcdoc = html;
+    root.textContent = ''; root.appendChild(f);
   }
   function load() {
-    root.innerHTML = '<div id="sd-loading">Opening the Support Desk</div>';
-    /* 1. the newest version, straight from GitHub. 2. GitHub's file server, which can be a few minutes behind. */
+    note('Opening the Support Desk');
+    /* first the newest version straight from GitHub, then GitHub's file server, which can be a few minutes behind */
     get('https://api.github.com/repos/' + REPO + '/contents/index.html?ref=main', { Accept: 'application/vnd.github.raw+json' }).then(function (a) {
       if (good(a)) { show(a); return; }
-      get('https://raw.githubusercontent.com/' + REPO + '/main/index.html?t=' + Date.now()).then(function (b) {
-        if (good(b)) { show(b); return; }
-        root.innerHTML = '<div id="sd-loading"><div>The Support Desk didn\u2019t load. Check the internet connection.</div><button type="button">Try again</button></div>';
-        root.querySelector('button').onclick = load;
+      get('https://raw.githubusercontent.com/' + REPO + '/main/index.html?t=' + Date.now(), {}).then(function (b) {
+        if (good(b)) { show(b); } else { note('The Support Desk didn\u2019t load. Check the internet connection.', true); }
       });
     });
   }

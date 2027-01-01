@@ -6,7 +6,7 @@ Once, by the admin. Everyone else only needs the page link and the team passcode
 
 1. In FlexiFunnels, create a new blank page, for example `support-desk`.
 2. Add one Custom Code element. Copy everything in [`embed.html`](embed.html) and paste it there.
-3. In the page's SEO settings, use the title "Support Desk | FlexiFunnels" and ask search engines not to list it.
+3. In the page's SEO settings, use the title "Support Desk | FlexiFunnels". For a nice preview when the link is shared, add [`og-image.png`](og-image.png) as the image.
 4. Publish and open the page. You'll see "Set up the desk".
 
 You never have to paste it again. The page loads the newest version from this repo each time.
