@@ -223,7 +223,7 @@ export const jobFor = (id) => activeJobs().find((j) => j.about?.includes(id) || 
 
 // if nobody's computer has asked Zoom for a while (GitHub's own timer is often late), this one does
 export async function nudgeWatch() {
-  if (!desk.bundle?.zoom) return;
+  if (!desk.bundle?.zoom || [...desk.jobs.values()].some((j) => j.kind === 'watch' && Date.now() - when(j.started_at) < 50 * 60000)) return;
   try {
     desk.runs = await desk.repo.runs(25);
     const last = Math.max(0, ...desk.runs.filter((r) => /watch/.test(r.title) || r.event === 'schedule').map((r) => when(r.at)));

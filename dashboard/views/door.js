@@ -1,6 +1,6 @@
 // The door: signing in with the team passcode, and the first-time setup.
 import { h, icon, raw, when as show, toast } from '../lib/dom.js';
-import { desk, setUp, signIn, local, OWNER, REPO, newIdSafe, save, sendJob, stamp, sync } from '../lib/desk.js';
+import { desk, setUp, signIn, local, OWNER, REPO, newIdSafe, save, sendJob, stamp } from '../lib/desk.js';
 import { Repo } from '../lib/github.js';
 import { checkGroqKey } from '../../core/groq.mjs';
 import { MIN_PASSCODE, cleanPasscode, passcodePrint, suggestPasscode } from '../../core/crypto.mjs';
@@ -36,7 +36,7 @@ function setup() {
   const ready = D.patOk && codes;
   return h`<h2 style="font-size:26px">Set up the desk</h2><p class="soft" style="margin-top:6px">Once, by the admin. Everyone else only needs the passcode. Keys are locked before they leave this browser.</p>
   <form class="steps" data-do="finish" autocomplete="off">
-    ${step(1, 'Connect GitHub', D.patOk, h`<p class="soft">The desk keeps its locked notes in your repo and runs the agent there.</p><ol class="how"><li><a href="${KEY_LINK}" target="_blank" rel="noopener noreferrer">Open this page on GitHub</a>. The name and permissions are filled in.</li><li>Under <b>Repository access</b>, pick <b>Only select repositories</b> and choose <b>${REPO}</b>.</li><li>Press <b>Generate token</b> and paste it here.</li></ol><label class="field"><span>GitHub key</span><input type="password" name="pat" autocomplete="off" value="${D.pat}" placeholder="github_pat_…"></label><button type="button" class="btn" data-do="check-pat" ${raw(D.busy === 'pat' ? 'disabled' : '')}>${D.busy === 'pat' ? 'Checking' : 'Check the key'}</button>`)}
+    ${step(1, 'Connect GitHub', D.patOk, h`<p class="soft">The desk keeps its locked notes in your repo and runs the agent there.</p><ol class="how"><li>Signed in to GitHub as <b>${OWNER}</b>, <a href="${KEY_LINK}" target="_blank" rel="noopener noreferrer">open this page</a>. The name and permissions are filled in.</li><li>Under <b>Repository access</b>, pick <b>Only select repositories</b> and choose <b>${REPO}</b>.</li><li>Press <b>Generate token</b> and paste it here.</li></ol><label class="field"><span>GitHub key</span><input type="password" name="pat" autocomplete="off" value="${D.pat}" placeholder="github_pat_…"></label><button type="button" class="btn" data-do="check-pat" ${raw(D.busy === 'pat' ? 'disabled' : '')}>${D.busy === 'pat' ? 'Checking' : 'Check the key'}</button>`)}
     ${step(2, 'Choose the passcodes', codes, h`<label class="field"><span>Your name</span><input type="text" name="name" value="${D.name}"></label><label class="field"><span>Team passcode</span><input type="text" name="team" autocomplete="off" spellcheck="false" value="${D.team}"><small>Share it with support and marketing. The repo is public, so this passcode is the lock: keep this one, or use at least ${MIN_PASSCODE} characters that nobody can guess.</small></label><div class="acts" style="margin:0">${copyBtn(D.team, 'Copy passcode', 'Passcode copied')}<button type="button" class="btn sm quiet" data-do="new-code">${icon('redo')}Another one</button></div><label class="field"><span>Admin passcode</span><input type="password" name="admin" autocomplete="new-password" value="${D.admin}"><small>Only for you, at least 8 characters. It opens the keys and settings.</small></label><button type="button" class="btn" data-do="step" data-n="3">Next</button>`)}
     ${step(3, 'Connect the AI', ai, h`${groqFields(D.groq)}${claudeFields(D.claude)}<p class="soft small">One is enough to start. Both is best: Groq answers at once, Claude reads deeply.</p><button type="button" class="btn" data-do="check-ai" ${raw(D.busy === 'ai' ? 'disabled' : '')}>${D.busy === 'ai' ? 'Checking' : 'Next'}</button>`)}
     ${step(4, 'Connect Zoom', zoom, h`<p class="soft">So captions and chats arrive by themselves after every webinar. You can skip this and add it later in Admin.</p>${zoomFields(D.zoom)}`)}
@@ -85,9 +85,9 @@ export const actions = {
       D.busy = 'Giving the agent its first reading'; app.draw();
       const ids = []; for (const [url, kind] of STARTERS) { const id = newIdSafe(); await save('page', id, { id, campaign: '', url, kind, created_at: new Date().toISOString(), ...stamp() }); ids.push(id); }
       Object.assign(D, { busy: '', pat: '', admin: '', groq: '', claude: '', zoom: { id: '', client: '', secret: '' } });
-      app.enter(); await sync();
+      if (zoom) sendJob('watch', { days: 30 }, 'Getting the last 30 days of webinars from Zoom').catch(() => {});
       sendJob('page', { ids }, 'Reading FlexiFunnels’ terms and pricing').catch((e) => toast(e.message, 'bad'));
-      if (zoom) setTimeout(() => sendJob('watch', { days: 30 }, 'Getting the last 30 days of webinars from Zoom').catch(() => {}), 4000);
+      app.enter();
     } catch (e) { D.busy = ''; D.error = e.message; app.draw(); }
   },
 };

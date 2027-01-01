@@ -338,8 +338,8 @@ export const JOBS = {
       const s = { zoom: null, pages: [] };
       const first = !rows(ctx.store.db, 'session').some((x) => x.zoom?.uuid);
       if (zoomReady()) { const unheard = rows(ctx.store.db, 'script').filter((k) => k.ears?.left).map((k) => (Date.now() - when(ctx.store.db.session[k.id]?.start)) / DAY); try { s.zoom = await collectZoom(ctx, { days: job.days || (first ? 30 : Math.min(40, Math.ceil(Math.max(9, ...unheard) + 1))) }); } catch (e) { s.zoomProblem = problem(e); ctx.log(`Zoom: ${e.kind || e.name}`); } }
-      const due = rows(ctx.store.db, 'page').filter((p) => p.url && !p.text && !p.hidden && p.campaign && ['on', 'upcoming'].includes(campaignState(ctx.store.db.campaign[p.campaign] || {}, ctx.store.db))
-        && Date.now() - Math.max(when(ctx.store.db.read[p.id]?.read_at), when(ctx.store.db.read[p.id]?.tried_at)) > 20 * 3600000).slice(0, 12);
+      const due = rows(ctx.store.db, 'page').filter((p) => p.url && !p.text && !p.hidden && (!p.campaign || ['on', 'upcoming'].includes(campaignState(ctx.store.db.campaign[p.campaign] || {}, ctx.store.db)))
+        && Date.now() - Math.max(when(ctx.store.db.read[p.id]?.read_at), when(ctx.store.db.read[p.id]?.tried_at)) > (p.campaign ? 20 : 7 * 24) * 3600000).slice(0, 12);
       if (due.length) s.pages = await collectPages(ctx.store, due.map((p) => p.id), ctx.log);
       return s;
     },

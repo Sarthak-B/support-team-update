@@ -15,9 +15,10 @@ You never have to paste it again. The page loads the newest version from this re
 
 The desk saves its encrypted notes here and starts the agent here, so it needs a key for this one repo.
 
-1. On the setup screen, open the GitHub link. The name, the permissions and a one-year expiry are already filled in.
-2. Under **Repository access**, choose **Only select repositories** and pick `support-team-update`.
-3. Press **Generate token**, paste it into the desk and press **Check the key**.
+1. Sign in to GitHub as the owner of this repo (`Sarthak-B`). Only the owner can make this kind of key.
+2. On the setup screen, open the GitHub link. The name, the permissions and a one-year expiry are already filled in.
+3. Under **Repository access**, choose **Only select repositories** and pick `support-team-update`.
+4. Press **Generate token**, paste it into the desk and press **Check the key**.
 
 If you make the key by hand, give it **Contents**, **Actions** and **Secrets**, each "Read and write".
 

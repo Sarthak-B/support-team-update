@@ -60,7 +60,12 @@ export const actions = {
       if (k === 'claude') { await desk.repo.setSecrets(claudeSecret(v('claude'))); await relock({ claude: true }); }
       if (k === 'zoom') { await desk.repo.setSecrets({ ZOOM_ACCOUNT_ID: v('zid'), ZOOM_CLIENT_ID: v('zclient'), ZOOM_CLIENT_SECRET: v('zsecret') }); await relock({ zoom: true }); }
       if (k === 'github') { if (cleanPasscode(v('code')).length < MIN_PASSCODE) throw new Error(`Use at least ${MIN_PASSCODE} characters for the passcode.`); const r = new Repo({ owner: OWNER, repo: REPO, token: v('pat') }); const c = await r.check(); if (c.miss.length) throw new Error(`This key is missing: ${c.miss.join(', ')}.`); desk.repo.token = v('pat'); await saveAccess({ ...desk.bundle, pat: v('pat') }, v('code')); desk.stale = ''; desk.repo.etag = ''; sync(); toast('New key and passcode saved. Share the new passcode with the team.'); }
-      el.reset?.(); A.busy = ''; await refresh(app); if (k !== 'github') { toast('Connected'); await sendJob('check', {}, 'Checking the connections'); }
+      el.reset?.(); A.busy = ''; await refresh(app); if (k !== 'github') {
+        toast('Connected'); await sendJob('check', {}, 'Checking the connections');
+        if (k === 'zoom') await sendJob('watch', { days: 30 }, 'Getting the last 30 days of webinars from Zoom');
+        const unread = pick('page', (p) => !p.hidden && !desk.db.read[p.id]?.ai).map((p) => p.id).slice(0, 12); // saved word for word before there was an AI to read them
+        if (k !== 'zoom' && unread.length) await sendJob('page', { ids: unread, force: true }, `Reading ${plural(unread.length, 'page')} that had to wait`);
+      }
     } catch (e) { A.busy = ''; toast(e.message, 'bad'); app.draw(); }
   },
   async cut(app, el) { if (!app.sure(el, 'Disconnect?')) return; const k = el.dataset.key; await keep(app, async () => { const code = await teamCode(app); for (const n of { groq: ['GROQ_API_KEY'], claude: ['CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_API_KEY'], zoom: ['ZOOM_ACCOUNT_ID', 'ZOOM_CLIENT_ID', 'ZOOM_CLIENT_SECRET'] }[k]) await desk.repo.dropSecret(n); await saveAccess({ ...desk.bundle, [k]: k === 'groq' ? '' : false }, code); }, 'Disconnected'); refresh(app); },
