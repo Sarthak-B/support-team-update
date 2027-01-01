@@ -1,0 +1,93 @@
+# The support desk's agent. The dashboard starts it with a locked job; the timer looks for new Zoom recordings
+# and changed pages. This repo and its logs are public, so nothing about campaigns or customers is ever printed.
+name: Support agent
+run-name: Support agent ${{ inputs.kind || 'watch' }} ${{ inputs.ref || 'by the clock' }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      kind:
+        description: What to do. The dashboard chooses this; by hand, "watch" checks Zoom and the pages.
+        type: choice
+        options: [watch, page, campaign, session, bank, ask, check]
+        default: watch
+      ref:
+        description: Filled in by the dashboard
+        required: false
+        default: ''
+      job:
+        description: Filled in by the dashboard (locked)
+        required: false
+        default: ''
+  schedule:
+    - cron: '11,41 * * * *' # about every half hour; GitHub sometimes runs these late
+
+permissions:
+  contents: write # saves the locked notes to the "data" branch
+
+concurrency:
+  # one look at Zoom at a time; everything else may run side by side
+  group: agent-${{ (inputs.kind || 'watch') == 'watch' && 'watch' || inputs.ref || github.run_id }}
+
+jobs:
+  agent:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    env:
+      READY: ${{ secrets.SUPPORT_DATA_KEY != '' }}
+      CAN_LISTEN: ${{ secrets.GROQ_API_KEY != '' }} # Groq can write down a recording when Zoom's captions miss the Hindi
+      KIND: ${{ inputs.kind || 'watch' }}
+      REF: ${{ inputs.ref }}
+    steps:
+      - name: Not set up yet
+        if: env.READY != 'true'
+        run: echo "Open the dashboard and finish the setup. Until then the agent has nothing to do."
+
+      - name: Get the agent
+        if: env.READY == 'true'
+        uses: actions/checkout@v6
+        with:
+          ref: main
+
+      - name: Get the locked notes
+        if: env.READY == 'true'
+        uses: actions/checkout@v6
+        with:
+          ref: data
+          path: .data
+
+      - name: Set up Node
+        if: env.READY == 'true'
+        uses: actions/setup-node@v6
+        with:
+          node-version: 24
+
+      - name: Install
+        if: env.READY == 'true'
+        run: npm ci --omit=dev --no-audit --no-fund --silent
+
+      # The dashboard follows these three steps by name
+      - name: Collect
+        if: env.READY == 'true'
+        run: node agent/run.mjs collect
+        env:
+          JOB: ${{ inputs.job }}
+          SUPPORT_DATA_KEY: ${{ secrets.SUPPORT_DATA_KEY }}
+          ZOOM_ACCOUNT_ID: ${{ secrets.ZOOM_ACCOUNT_ID }}
+          ZOOM_CLIENT_ID: ${{ secrets.ZOOM_CLIENT_ID }}
+          ZOOM_CLIENT_SECRET: ${{ secrets.ZOOM_CLIENT_SECRET }}
+
+      - name: Read and understand
+        if: env.READY == 'true'
+        run: node agent/run.mjs understand
+        env:
+          SUPPORT_DATA_KEY: ${{ secrets.SUPPORT_DATA_KEY }}
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+
+      - name: Save for the team
+        if: always() && env.READY == 'true'
+        run: node agent/run.mjs save
+        env:
+          SUPPORT_DATA_KEY: ${{ secrets.SUPPORT_DATA_KEY }}

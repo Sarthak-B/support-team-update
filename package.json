@@ -1,0 +1,26 @@
+{
+  "name": "flexifunnels-support-desk",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Support Desk for FlexiFunnels: answers from what Sir said live, what the event page says and what the team confirmed.",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "test": "node --test \"tests/*.test.mjs\"",
+    "test:ui": "node --test \"tests/ui/*.test.mjs\"",
+    "shots": "node tests/ui/shots.mjs",
+    "read-page": "node agent/try-page.mjs"
+  },
+  "dependencies": {
+    "playwright-core": "^1.66.1"
+  },
+  "devDependencies": {
+    "blakejs": "^1.2.1",
+    "esbuild": "^0.28.2",
+    "fflate": "^0.8.4",
+    "tweetnacl": "^1.0.3"
+  }
+}

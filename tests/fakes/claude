@@ -1,0 +1,27 @@
+#!/usr/bin/env node
+// Stands in for the Claude CLI in tests: answers from the text it was given, in the JSON shape it was asked for.
+const a = process.argv.slice(2);
+const shape = JSON.parse(a[a.indexOf('--json-schema') + 1]);
+const mode = process.env.HOME?.includes('claude-limit') ? 'limit' : '';
+let p = '';
+process.stdin.on('data', (d) => { p += d; }).on('end', () => {
+  const say = (o) => process.stdout.write(JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: '', structured_output: o }));
+  if (mode === 'limit') return process.stdout.write(JSON.stringify({ type: 'result', is_error: true, result: 'You have hit your session limit' }));
+  if (a[a.indexOf('--tools') + 1] !== '') return process.stdout.write(JSON.stringify({ is_error: true, result: 'tools must be off' }));
+  const keys = Object.keys(shape.properties);
+  const body = (p.match(/"""\n([\s\S]*?)\n"""/) || [])[1] || '';
+  const kind = (t) => (/refund/i.test(t) ? 'refund' : /₹|\$/.test(t) ? 'price' : /bonus|kit/i.test(t) ? 'bonus' : /jan|pm\b/i.test(t) ? 'date' : /storage|only/i.test(t) ? 'condition' : /free|फ्री/i.test(t) ? 'who' : 'other');
+  const facts = [...p.matchAll(/^([PHUAG]\d+) (?:\[(?:[\d:]+, )?(\w+)\] )?(.+)$/gm)].map((m) => ({ c: m[1], k: m[2], t: m[3].replace(/ \(his words.*$/, '') }));
+  const of = (k) => facts.filter((f) => f.k === k);
+  if (keys.includes('facts')) return say({ facts: body.split('\n').filter((l) => l.replace(/^#+ /, '').length > 8).map((l) => ({ k: kind(l), t: l.replace(/^#+ /, ''), q: l.slice(0, 80) })) });
+  if (keys.includes('points')) return say({ about: 'the offer', points: body.split('\n').map((l) => l.match(/^\[([\d:]+)\] (.+)$/)).filter((m) => m && /free|फ्री|bonus|refund|storage/i.test(m[2])).map((m) => ({ t: m[1], k: kind(m[2]), text: m[2], said: m[2].slice(0, 60), sure: true })) });
+  if (keys.includes('offers')) return say({ name: 'Sample Workshop', one_line: 'A sample workshop.', type: 'workshop', for_whom: 'beginners', when: [{ label: 'Live session', start: '2027-01-09T19:30:00+05:30', end: '', src: of('date').map((f) => f.c) }], join: { text: 'Register on the page', src: ['P1'] },
+    offers: of('price').map((f) => ({ name: 'Workshop pass', price: (f.t.match(/₹[\d,]+/) || [''])[0], was: '', what: f.t, condition: '', until: '', link: '', src: [f.c] })).concat([{ name: 'Invented', price: '₹77,777', was: '', what: 'not real', condition: '', until: '', link: '', src: ['P1'] }]),
+    bonuses: of('bonus').map((f) => ({ name: f.t.slice(0, 40), value: '', who: '', how: '', until: '', src: [f.c] })), who_gets_what: of('who').map((f) => ({ who: 'Attended live', gets: f.t, condition: '', src: [f.c] })), fine_print: of('condition').map((f) => ({ point: f.t, why: '', src: [f.c] })), refund: { text: of('refund')[0]?.t || '', src: of('refund').map((f) => f.c) }, links: [] });
+  if (keys.includes('live_only')) return say({ live_only: facts.filter((f) => f.c[0] === 'H' && ['who', 'bonus'].includes(f.k)).map((f) => ({ claim: f.t, page_says: '', tell: 'Sir said this live.', src: [f.c] })) });
+  if (keys.includes('questions')) return say({ questions: facts.slice(0, 6).map((f) => ({ q: `Tell me about ${f.t.slice(0, 40)}`, a: f.t, src: [f.c] })).concat([{ q: 'Made up?', a: 'Yes, 88 days.', src: ['P1'] }]), mixups: [], gaps: [{ q: 'Do people who only registered also get Studio for free?', why: 'They will ask', to: 'Sir' }] });
+  if (keys.includes('groups')) return say({ groups: [{ q: 'When do I get the recording?', n: 4, example: 'recording kab milegi' }] });
+  if (keys.includes('themes')) return say({ themes: [{ theme: 'Wants the replay', count: 3, examples: [body.split('\n')[0]], why: 'missed it' }] });
+  if (keys.includes('reply')) return say({ found: 'yes', reply: [{ t: 'Haan ji, 6 months free milega.', s: [1] }], know: ['Storage is extra'], ask: '', look: '' });
+  return say({ ok: true });
+});
