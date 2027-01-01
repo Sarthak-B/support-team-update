@@ -18,7 +18,7 @@ const PAGE = (price) => `<!doctype html><title>Sample Workshop</title><style>.po
 
 test('a page link becomes facts, a brief, a calendar entry and questions for seniors', { timeout: 120000 }, async (t) => {
   const w = await world(); let price = '₹499';
-  const web = await serve((q, r) => { r.setHeader('content-type', 'text/html; charset=utf-8'); r.statusCode = q.url.startsWith('/gone') ? 404 : 200; r.end(q.url.startsWith('/checkout') ? '<title>Checkout</title><h1>Pay ₹499</h1><p>Refund within 7 days if you did not attend</p><p>Pay by UPI or card on the next step</p>' : PAGE(price)); });
+  const web = await serve((q, r) => { r.setHeader('content-type', 'text/html; charset=utf-8'); r.statusCode = q.url.startsWith('/gone') ? 404 : 200; if (q.url.startsWith('/guard')) return r.end('<title>Just a moment...</title><p>Verify you are human</p>'); r.end(q.url.startsWith('/checkout') ? '<title>Checkout</title><h1>Pay ₹499</h1><p>Refund within 7 days if you did not attend</p><p>Pay by UPI or card on the next step</p>' : PAGE(price)); });
   t.after(() => web.close());
   await w.put('campaign', 'c1', { id: 'c1', name: 'New campaign', auto_name: true, created_at: new Date().toISOString(), by: 'Priya' });
   await w.put('page', 'p1', { id: 'p1', campaign: 'c1', url: `${web.url}/event`, by: 'Priya' });
@@ -60,6 +60,9 @@ test('a page link becomes facts, a brief, a calendar entry and questions for sen
   assert.equal(c.code, 0);
   const bad = Object.values(await w.all('job')).find((j) => j.about.includes('p2'));
   assert.equal(bad.status, 'failed'); assert.match(bad.error.message, /404/);
+  await w.put('page', 'p3', { id: 'p3', campaign: 'c1', url: `${web.url}/guard` });
+  await w.run('page', { ids: ['p3'] }, CLAUDE);
+  const shut = Object.values(await w.all('job')).find((j) => j.about.includes('p3')); assert.match(shut.error.message, /doesn’t let the agent in/); assert.match(shut.error.hint, /as a plan/);
 });
 
 const VTT = `WEBVTT\n\n1\n00:00:05.000 --> 00:00:09.000\nSaurabh Bhatnagar: Welcome to the workshop everyone\n\n2\n00:40:00.000 --> 00:40:09.000\nSaurabh Bhatnagar: Jo aaj live attend kar rahe hain unko Studio 6 months free milega.\n\n3\n00:40:20.000 --> 00:40:29.000\nSaurabh Bhatnagar: Storage ka paisa aapko khud dena hoga.\n`;

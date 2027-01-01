@@ -152,6 +152,9 @@ function extract() {
   };
 }
 
+const GUARD = /^(just a moment|attention required|access denied|are you a robot|checking your browser|verify(ing)? you are human|security check)/i;
+const guarded = () => new PageError('This site doesn’t let the agent in, so it couldn’t be read.', 'Open the page yourself, copy its text and add it to the campaign as a plan.');
+
 async function open(context, url, timeout = 45000) {
   const page = await context.newPage();
   let res;
@@ -163,6 +166,7 @@ async function open(context, url, timeout = 45000) {
   const status = res?.status() || 200;
   if (status >= 400) {
     await page.close();
+    if ([401, 403, 429].includes(status)) throw guarded();
     throw new PageError(status === 404 ? 'That page doesn’t exist (404).' : `The page answered with an error (${status}).`, status === 404 ? 'Check that it is published and the link is right.' : '');
   }
   await page.waitForLoadState('load', { timeout: 20000 }).catch(() => {});
@@ -283,6 +287,7 @@ export async function readPage(context, rawUrl, { light = false } = {}) {
   try {
     const page = await open(context, u.href);
     const read = await page.evaluate(extract);
+    if (GUARD.test(read.title) && read.blocks.length < 15) throw guarded();
     if (/accounts\.google\.com|\/login|\/signin/i.test(read.final_url) && !/login|signin/i.test(u.href)) throw new PageError('This page asks for a login, so the desk can’t read it.', 'Use the public link, or paste the text.');
     const out = { url: u.href, ...read, blocks: read.blocks.map((b) => ({ ...b, t: redact(b.t) })) };
     if (!light) {
