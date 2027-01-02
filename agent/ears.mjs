@@ -67,7 +67,7 @@ export function plan(queue, room) {
   }).sort((a, b) => round(a.n) - round(b.n) || when(b.q.start) - when(a.q.start) || a.n - b.n).slice(0, room);
 }
 
-async function ffmpegReady() {
+export async function ffmpegReady() {
   const have = () => run('ffmpeg', ['-version']).then(() => true, () => false);
   if (await have()) return true;
   if (!process.env.GITHUB_ACTIONS) return false;
@@ -78,7 +78,7 @@ async function ffmpegReady() {
 // Downloads the sound and cuts the wanted pieces out of it
 export async function collectSound(m, token, dir, want) {
   const files = soundFiles(m);
-  if (!want.length || files.some((f) => f.size > 4e9) || !(await ffmpegReady())) return [];
+  if (!want.length || files.some((f) => f.size > 4e9)) return [];
   fs.mkdirSync(dir, { recursive: true }); const out = [];
   for (const i of [...new Set(want.map((p) => p.i))]) {
     const whole = path.join(dir, `part${i}`);
@@ -130,13 +130,13 @@ async function write(piece, { key, prompt, log }) {
   return refused ? 'refused' : null;
 }
 
-// Writes down piece after piece, in the order given. Stops at the limit; the next run takes what is left.
+// Writes down piece after piece, in the order given. Stops at the limit and says until when; a later run takes what is left.
 export async function listen(pieces, { key = (process.env.GROQ_API_KEY || '').trim(), log = () => {} } = {}) {
   const done = [];
   for (const p of pieces) {
     const prompt = `FlexiFunnels का वेबिनार, सौरभ भटनागर के साथ। फनल, बोनस, ऑफर, एजेंट, क्रेडिट, रीप्ले, लिंक, चैट। ${(p.names || []).join(', ')}`.slice(0, 380);
     const got = !p.file ? [] : key ? await write(p, { key, prompt, log }) : null;
-    if (!got) return { done, tired: true };
+    if (!got) return { done, tired: true, until: Math.min(...MODELS.map((m) => tired.get(m) || 0)) };
     if (got === 'refused') { done.push({ ...p, cues: [], refused: true }); continue; } // Groq can't use it: Zoom's words stay, and it isn't sent again and again
     done.push({ ...p, cues: got.map((c) => ({ t0: c.t0 + p.t0, t1: c.t1 + p.t0, who: '', text: redact(c.text) })) });
     if (p.file) fs.rmSync(p.file, { force: true });

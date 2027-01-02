@@ -78,8 +78,9 @@ test('the agent listens to the recording itself, across two runs, and never twic
   let k = await one('script'); assert.deepEqual([k.ears.all, k.ears.heard, k.ears.left, k.unclear], [[0, 600, 1200], [600], true, true], a.log);
   assert.deepEqual(k.passages.filter((p) => p.rec).map((p) => [p.t0, p.text]), [[630, SAID[0]]], 'the offer was heard first'); assert.ok(k.passages.some((p) => p.t0 < 600 && /welcome everyone/.test(p.text)), 'Zoom’s words stand in for the rest'); assert.ok(!k.passages.some((p) => !p.rec && p.t0 >= 600 && p.t0 < 1200));
   let h = await one('heard'); assert.deepEqual([h.read, h.points.length], [[600], 1]); assert.match(h.points[0].text, /छह महीने फ्री/, 'support knows the offer after the first run'); assert.match((await news())[0], /^Listened to 10 minutes of “Launch Lab” of \d+ \w+ so far, the most important ones first: 1 thing/);
-  assert.deepEqual((await w.all('job')).watch.result.sound, { minutes: 10, slow: true });
-  tired = false;
+  const note = (await w.all('job')).watch; assert.deepEqual([note.result.sound.minutes, note.result.sound.slow], [10, true]); assert.ok(Math.abs(Date.parse(note.result.sound.until) - Date.now() - 41.2 * 60000) < 90000, 'it knows when Groq opens again');
+  tired = false; const once = seen.filter((u) => u === '/dl/m4a').length; const soon = await w.run('watch', {}, env); assert.equal(soon.code, 0, soon.log); assert.equal(seen.filter((u) => u === '/dl/m4a').length, once, 'nothing is downloaded before that');
+  const open = async () => { const j = (await w.all('job')).watch; await w.put('job', 'watch', { ...j, result: { ...j.result, sound: { ...j.result.sound, until: day(0.1) } } }); }; await open();
   const b = await w.run('watch', {}, env); assert.equal(b.code, 0, b.log);
   k = await one('script'); assert.deepEqual([k.source, k.ears.left, k.unclear, k.ears.heard], ['recording', false, false, [0, 600, 1200]]); assert.deepEqual(k.passages.map((p) => [p.id, p.t0, p.text]), [[0, 30, SAID[2]], [1, 630, SAID[0]], [2, 1230, SAID[1]]], 'in the order it was said, on one clock');
   h = await one('heard'); assert.deepEqual([h.read, h.points.length], [[0, 600, 1200], 2]); assert.match((await news()).join(), /^Went through “Launch Lab” of \d+ \w+: 2 things support should know\.$/, 'one line, renewed when it is complete');
@@ -100,5 +101,8 @@ test('the agent listens to the recording itself, across two runs, and never twic
   await w.put('heard', sid, { id: sid, ai: 'Groq', about: ['hello'], points: [{ t: 35, k: 'offer', text: 'Known from before.', sure: true }, { t: 710, k: 'offer', text: 'A guess from Zoom’s words.', sure: true }], links: [], asked: [] });
   SAID.push('आखिरी हिस्सा, bonus kit free।'); const d = await w.run('watch', {}, env); assert.equal(d.code, 0, d.log);
   const mine = (await w.all('script'))[sid]; assert.deepEqual([mine.ears.heard, mine.ears.first, mine.ears.upTo, mine.ears.left, mine.zoom_words], [[0, 600, 1200], [0], undefined, false, undefined]); assert.equal(mine.passages[0].text, 'पहले दस मिनट।');
+  // a recording that can't be downloaded gives up its turn after three tries
+  meetings = [{ ...rec('four', 0.9, 'Lost Lab'), recording_files: [{ file_type: 'M4A', status: 'completed', download_url: `${z.url}/dl/gone`, recording_start: day(0.9) }] }]; const lost = async () => Object.values(await w.all('script')).find((x) => x.ears && !x.passages.length);
+  for (const left of [true, true, true, false]) { const r = await w.run('watch', {}, env); assert.equal(r.code, 0, r.log); assert.equal((await lost()).ears.left, left, r.log); }
   const known = (await w.all('heard'))[sid].points.map((p) => p.text); assert.ok(known.includes('Known from before.')); assert.ok(!known.some((x) => /A guess/.test(x)), 'guesses give way to what was really said'); assert.ok(known.some((x) => /bonus kit/.test(x)));
 });

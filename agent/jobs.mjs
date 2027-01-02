@@ -11,7 +11,7 @@ import { redact, passages, parsePlainTranscript } from '../core/captions.mjs';
 import { Finder } from '../core/search.mjs';
 import { withBrowser, readPage, pageText, PageError, textHash } from './page.mjs';
 import { zoomReady, zoomToken, zoomHosts, recordings, wanted, captionsPending, fetchScript, ZoomError } from './zoom.mjs';
-import { ROOM, canListen, collectSound, listen, needsEars, piecesOf, plan, soundFiles } from './ears.mjs';
+import { ROOM, canListen, collectSound, ffmpegReady, listen, needsEars, piecesOf, plan, soundFiles } from './ears.mjs';
 import { buildBrief, applyBrief } from './brief.mjs';
 
 const WORK = process.env.WORK_DIR || '.work';
@@ -318,12 +318,14 @@ async function collectZoom(ctx, { days, count: only = false }) {
     if (!m || Date.now() - when(k.ears.since) > (some ? 6 * DAY : 30 * 3600000)) { await store.put('script', k.id, { ...k, ears: { ...k.ears, left: false } }); continue; }
     if (ears) queue.push({ m, id: k.id, start: m.start_time, script: k, pieces: piecesOf(m), heard: (t0) => list(k.ears.heard).includes(t0) || t0 < (k.ears.upTo || 0) });
   }
-  const slow = db.job.watch?.result?.sound?.slow; const chosen = plan(queue, slow ? ROOM.free : ROOM.paid); const sound = [];
+  const last = db.job.watch?.result?.sound; const sound = []; // nothing is downloaded while Groq's limit is known to be closed
+  const chosen = queue.length && !(when(last?.until) > Date.now()) && (await ffmpegReady()) ? plan(queue, last?.slow ? ROOM.free : ROOM.paid) : [];
   for (const [n, q] of queue.entries()) {
-    const want = chosen.filter((c) => c.q === q).map((c) => c.p); if (!want.length) continue;
-    try {
-      for (const f of await collectSound(q.m, token, path.join(WORK, 'sound', String(n)), want)) sound.push({ ...f, id: q.id, uuid: q.uuid, all: q.pieces.map((p) => p.t0), turn: chosen.findIndex((c) => c.q === q && c.p.t0 === f.t0) });
-    } catch (e) { log(`The sound of a recording couldn't be used: ${e.kind || e.name}`); }
+    const want = chosen.filter((c) => c.q === q).map((c) => c.p); if (!want.length) continue; let got = [];
+    try { got = await collectSound(q.m, token, path.join(WORK, 'sound', String(n)), want); } catch (e) { log(`The sound of a recording couldn't be used: ${e.kind || e.name}`); }
+    for (const f of got) sound.push({ ...f, id: q.id, uuid: q.uuid, all: q.pieces.map((p) => p.t0), turn: chosen.findIndex((c) => c.q === q && c.p.t0 === f.t0) });
+    // a recording that can't be had three times doesn't take anyone's turn any more
+    if (!got.length && q.id) { const fails = (q.script.ears.fails || 0) + 1; await store.put('script', q.id, { ...q.script, ears: { ...q.script.ears, fails, left: fails < 3 } }); }
   }
   sound.sort((a, b) => a.turn - b.turn);
   log(`Zoom: ${names.length} accounts, ${found.length} webinars, ${items.length} new, ${waiting} waiting for captions, ${queue.length} to listen to, ${sound.length * 10} minutes of them now`);
@@ -355,7 +357,7 @@ async function listenTo(ctx, sound, placed) {
   const names = (id) => { const c = db.session[id]?.campaign; const b = db.brief[c] || {}; return [db.campaign[c]?.name, ...list(b.offers).map((o) => o.name), ...list(b.bonuses).map((o) => o.name)].filter(Boolean).slice(0, 10); };
   const todo = sound.map((p) => ({ ...p, id: p.id || placed.get(p.uuid) })).filter((p) => db.script[p.id]).map((p) => ({ ...p, names: names(p.id) }));
   if (!todo.length) return null;
-  const { done, tired } = await listen(todo, { log });
+  const { done, tired, until } = await listen(todo, { log });
   for (const id of new Set(done.map((p) => p.id))) {
     const k = db.script[id]; const s = db.session[id]; const got = done.filter((p) => p.id === id); const { all } = got[0];
     const { upTo = 0, part, ...ears } = k.ears; const first = ears.first || all.filter((t0) => t0 < upTo); // the first version of the agent listened from the start on
@@ -366,7 +368,7 @@ async function listenTo(ctx, sound, placed) {
     if (!s.has?.captions || s.no_captions) await store.put('session', id, { ...s, has: { ...s.has, captions: true }, no_captions: undefined });
   }
   log(`Listened to ${done.length * 10} minutes${tired ? '. Groq’s limit is reached, the rest follows' : ''}`);
-  return { minutes: done.length * 10, tired };
+  return { minutes: done.length * 10, slow: tired, ...(until ? { until: new Date(until).toISOString() } : {}) };
 }
 
 // How many sessions the AI goes through in one run. Groq's free limits are shared with the replies, so there it is fewer.
@@ -412,7 +414,7 @@ export const JOBS = {
       return s;
     },
     async understand(ctx, job, s) {
-      const placed = await placeRecordings(ctx, s.zoom?.items || []);
+      const placed = await placeRecordings(ctx, s.zoom?.items || []); const last = ctx.store.db.job.watch?.result?.sound;
       const sound = await listenTo(ctx, s.zoom?.sound || [], placed);
       // whatever nobody has gone through yet, also from earlier runs when the AI was at its limit
       const heard = await understandSessions(ctx, ctx.ai.ready ? turn(ctx, unread(ctx.store.db)) : []);
@@ -422,7 +424,7 @@ export const JOBS = {
       const behind = ctx.ai.ready ? outdated(ctx.store.db).slice(0, 3) : []; for (const cid of behind) await rebrief(ctx, cid);
       s.quiet = !heard.length && !pages.length && !s.zoomProblem && !s.pages.length && !behind.length && !sound;
       s.report = [...heard, ...pages];
-      s.result = { zoom: s.zoom ? { accounts: s.zoom.accounts, webinars: s.zoom.webinars, added: placed.size, waiting: s.zoom.waiting, left: s.zoom.left } : null, zoom_problem: s.zoomProblem || null, sound: { minutes: sound?.minutes || 0, slow: sound ? sound.tired : !!ctx.store.db.job.watch?.result?.sound?.slow } };
+      s.result = { zoom: s.zoom ? { accounts: s.zoom.accounts, webinars: s.zoom.webinars, added: placed.size, waiting: s.zoom.waiting, left: s.zoom.left } : null, zoom_problem: s.zoomProblem || null, sound: sound || { minutes: 0, slow: !!last?.slow, ...(when(last?.until) > Date.now() ? { until: last.until } : {}) } };
       if (s.zoom) { s.zoom.items = []; s.zoom.sound = []; }
     },
   },
