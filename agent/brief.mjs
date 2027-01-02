@@ -115,6 +115,7 @@ export async function applyBrief({ store, cid, brief, newId, now = Date.now() })
     const same = own.find((s) => when(s.start) && (Math.abs(when(s.start) - t) < 3 * 3600000 || (!timed && Math.abs(when(s.start) - t) < 86400000)));
     if (same) { fresh.push(same.id); continue; }
     const id = `p-${cid}-${w.start.slice(0, 16).replace(/\D/g, '')}`.slice(0, 60);
+    if (db.session[id]?.touched) { fresh.push(id); continue; } // someone moved this session by hand; their date stays
     const src = brief.links.find((l) => /join|zoom/i.test(l.label));
     const page = rows(db, 'page').find((p) => p.campaign === cid && p.url && ['register', 'other', undefined, ''].includes(p.kind || db.read[p.id]?.kind));
     await store.put('session', id, {

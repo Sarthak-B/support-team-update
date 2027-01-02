@@ -1,7 +1,7 @@
 // Ask: paste what the customer wrote, get a reply you can trust.
 import { h, icon, raw, when as show, toast, copyText } from '../lib/dom.js';
 import { desk, finder, newIdSafe, save, sendJob, stamp, tab, jobFor } from '../lib/desk.js';
-import { answer, asEmail, plain, suggestions, note, makeAnswer } from '../lib/answer.js';
+import { answer, asEmail, plain, suggestions, note, makeAnswer, usedIn } from '../lib/answer.js';
 import { LANG_NAME, clip, detectLang, squash } from '../../core/text.mjs';
 import { redact } from '../../core/captions.mjs';
 import { ORIGIN, sessionState, byStart, when, sessionEnd } from '../../core/records.mjs';
@@ -81,7 +81,7 @@ async function run(app, more = {}) {
     const r = await answer({ message, campaign: S.campaign, lang: S.lang, signal: mine.signal, onStep: (s) => { Object.assign(S.steps, s); app.draw(); }, ...more });
     if (mine !== stop) return;
     S.result = r; S.status = 'done'; S.fresh = true; keepRecent(r); app.draw(); S.fresh = false; reveal();
-    note({ q: message, campaign: S.campaign, found: r.found, engine: r.engine });
+    note({ q: message, campaign: S.campaign, found: r.found, engine: r.engine, used: usedIn(r) });
   } catch (e) {
     if (e.kind === 'stopped' || mine !== stop) return;
     const f = finder();
@@ -110,7 +110,7 @@ export const actions = {
   'use-ready'(app, el) {
     const n = S.near[+el.dataset.i].note;
     S.result = { found: 'ready', reply: [{ t: n.text, s: [1] }], know: list(n.src).some((c) => c.startsWith('h:')) && n.origin !== 'senior' ? ['This comes from what Sir said live.'] : [], ask: '', notes: { 1: n }, lang: detectLang(n.text), engine: '', message: squash(S.message), campaign: n.campaign };
-    Object.assign(S, { status: 'done', open: -1, rated: '', deep: '' }); keepRecent(S.result); note({ q: S.message, campaign: n.campaign, found: 'ready' }); app.draw(); reveal();
+    Object.assign(S, { status: 'done', open: -1, rated: '', deep: '' }); keepRecent(S.result); note({ q: S.message, campaign: n.campaign, found: 'ready', used: usedIn(S.result) }); app.draw(); reveal();
   },
   reopen(app, el) { const r = S.recent[+el.dataset.i]; Object.assign(S, { result: r, status: 'done', message: r.message, open: -1, rated: '', deep: '' }); const m = document.getElementById('msg'); if (m) m.value = r.message; app.draw(); window.scrollTo({ top: 0, behavior: 'smooth' }); },
   worked(app) { S.rated = 'good'; note({ q: S.result.message, campaign: S.result.campaign, found: S.result.found, ok: true }); app.draw(); },

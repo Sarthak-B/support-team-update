@@ -26,7 +26,7 @@ const groq = async (b) => {
   const q = user.match(/Customer's message\n"""\n([\s\S]*?)\n"""/)[1]; const at = (re) => notes.find((n) => re.test(n.t))?.n;
   if (/certificate/i.test(q)) { const n = at(/certificate/i); return n ? { found: 'yes', reply: [{ t: 'Certificate sirf paid program mein milta hai.', s: [n] }], know: [], ask: '', look: '' } : { found: 'no', reply: [{ t: 'Hamari team yeh confirm karke aapko batayegi.', s: [] }], know: [], ask: 'Do attendees get a certificate?', look: 'certificate' }; }
   if (/studio/i.test(q)) return { found: 'yes', reply: [{ t: 'Haan ji, live attend karne walon ko Studio 6 mahine free milega.', s: [at(/6 months free/)] }, { t: 'Form yahan hai: https://sb.flexifunnels.com/studio-form', s: [at(/studio-form/)] }, { t: 'Yahan bhi dekhiye: https://evil.example/x', s: [1] }, { t: 'Saath mein 77 templates bhi.', s: [1] }], know: ['Said live only.'], ask: '', look: '' };
-  return { found: 'partly', reply: [{ t: 'Workshop pass ₹499 ka hai.', s: [at(/499/) || 1] }], know: [], ask: '', look: '' };
+  return { found: 'partly', reply: [{ t: 'Workshop pass ₹499 ka hai.', s: [at(/999/) || at(/499/) || 1] }], know: [], ask: '', look: '' };
 };
 
 test('the desk from first setup to everyday use', { timeout: 600000 }, async (t) => {
@@ -90,6 +90,7 @@ test('the desk from first setup to everyday use', { timeout: 600000 }, async (t)
     await isha.click('[data-part=words]'); await isha.fill('#find', 'storage'); await isha.waitForSelector('text=1 passage'); await isha.keyboard.press('Escape');
     await nav(isha, 'campaigns'); await isha.click('.camp'); await isha.waitForSelector('text=Said live, not on the page'); await isha.waitForSelector('.only-live li:has-text("6 months free")');
     await isha.click('.only-live [data-do=words]'); await isha.waitForSelector('.sheet .src:has-text("6 months free")'); await isha.keyboard.press('Escape');
+    const kept = Object.values(await records('session')).find((s) => s.replay_url === 'https://sb.flexifunnels.com/replay-1'); assert.equal(kept?.start.slice(0, 10), y, 'the date and replay link set by hand stay, although the page says another day');
   });
 
   await t.test('asking, checking, copying and correcting', async () => {
@@ -128,10 +129,19 @@ test('the desk from first setup to everyday use', { timeout: 600000 }, async (t)
     await nav(isha, 'updates'); await isha.fill('#up-text', 'The workshop pass is ₹499 till Sunday, then ₹999.'); await isha.click('.composer .btn.go'); await isha.waitForSelector('.feed li:has-text("then ₹999")');
     await until(async () => Object.values(await records('update')).some((u) => u.kind === 'team' && /999/.test(u.text)));
     await nav(isha, 'ask'); await isha.fill('#msg', 'workshop pass kitne ka hai'); await isha.click('.their .btn.go'); await until(() => /999/.test(gh.asked.at(-1).messages.at(-1).content)); assert.match(gh.asked.at(-1).messages.at(-1).content, /confirmed by Isha.*₹999/);
+    // the screen says that the AI has it, and counts the replies that used it
+    await nav(isha, 'updates'); await isha.waitForSelector('.feed li:has-text("then ₹999") .use:has-text("in 1 reply so far")'); assert.match(await isha.innerText('.feed li:has-text("Went through")'), /: 2 things support should know and 1 link from the chat\.[\s\S]*6 months free[\s\S]*The AI uses this, in 1 reply so far/);
+    assert.match(await isha.innerText('.stock'), /2 points from 1 session/);
+  });
+  await t.test('news reaches the AI from every device, even when the question doesn’t mention it', async () => {
+    const f = priya.frameLocator('#support-desk-root iframe'); await f.locator('.tabs [data-view=ask]').click(); await f.locator('#msg').waitFor();
+    await isha.fill('#up-text', 'Aaj ka session raat 9 baje hoga, 7:30 par nahi.'); await isha.click('.composer .btn.go'); await until(async () => Object.values(await records('update')).some((u) => /9 baje/.test(u.text)));
+    await priya.waitForTimeout(1800); const had = gh.asked.length; await f.locator('#msg').fill('mujhe email nahi aaya'); await f.locator('.their .btn.go').click(); await until(() => gh.asked.length > had);
+    assert.match(gh.asked.at(-1).messages.at(-1).content, /\(latest update, confirmed by Isha on \d+ \w+\) Aaj ka session raat 9 baje/); assert.match(gh.asked.at(-1).messages[0].content, /latest update/);
   });
 
   await t.test('Groq’s limit: the notes still help, and Claude can answer', async () => {
-    limit = true; await isha.fill('#msg', 'studio free hai kya live walon ko'); await isha.click('.their .btn.go'); await isha.waitForSelector('text=free limit is used up'); assert.match(await isha.innerText('.ours'), /opens again in 12 minutes/); assert.ok(await isha.locator('.ours .src').count() > 1);
+    limit = true; await nav(isha, 'ask'); await isha.fill('#msg', 'studio free hai kya live walon ko'); await isha.click('.their .btn.go'); await isha.waitForSelector('text=free limit is used up'); assert.match(await isha.innerText('.ours'), /opens again in 12 minutes/); assert.ok(await isha.locator('.ours .src').count() > 1);
     await isha.click('.ours [data-do=deep]'); await isha.waitForSelector('text=Checked by Claude', { timeout: 90000 }); assert.match(await isha.innerText('.reply'), /6 months free/); limit = false;
   });
 

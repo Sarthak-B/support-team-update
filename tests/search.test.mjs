@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { emptyDb, notesOf, noteLine, resolve, sessionState, matchSession, campaignState, fromPath, filePath, showTime } from '../core/records.mjs';
+import { emptyDb, notesOf, noteLine, resolve, sessionState, matchSession, campaignState, fromPath, filePath, showTime, sourcesOf } from '../core/records.mjs';
 import { Finder } from '../core/search.mjs';
 import { groqJson, waitFrom, readJson, resetCooling } from '../core/groq.mjs';
 
@@ -38,10 +38,10 @@ test('the link Sir posted and a later correction travel with the answer', () => 
   db.update.u = { id: 'u', campaign: 'five', kind: 'team', text: 'The Studio access form stays open till Monday, not Sunday.', by: 'Arman sir', at: '2027-01-04T10:00:00Z' };
   db.update.z = { id: 'z', campaign: 'five', kind: 'team', text: 'The certificate design is ready.', by: 'Arman sir', at: '2027-01-04T10:00:00Z' };
   for (let i = 0; i < 9; i++) db.brief.five = { id: 'five', who_gets_what: Array.from({ length: 4 }, (_, k) => ({ who: `Attended live ${k}`, gets: '6 months of free Studio access', condition: 'storage is extra', src: ['h:s1:0'] })), fine_print: [{ point: 'Studio is free, storage is not', why: '', src: ['h:s1:0'] }] };
-  const got = new Finder(notesOf(db, { now: NOW })).pick('sir ne bola studio 6 mahine free milega, mujhe kaise milega?', { campaign: 'five' });
+  const got = new Finder(notesOf(db, { now: NOW }), { now: NOW }).pick('sir ne bola studio 6 mahine free milega, mujhe kaise milega?', { campaign: 'five' });
   assert.ok(got.slice(0, 6).some((n) => n.text.includes('studio-form')), 'the form link');
   assert.ok(got.slice(0, 6).some((n) => n.text.includes('till Monday')), 'the correction');
-  assert.ok(!got.some((n) => n.text.includes('certificate design')), 'nothing unrelated');
+  assert.ok(got.findIndex((n) => n.text.includes('certificate design')) >= got.length - 2, 'other news comes last');
   assert.ok(got.filter((n) => n.src?.[0] === 'h:s1:0' && n.type !== 'heard').length <= 2, 'the same point isn’t repeated');
 });
 test('"kitne baje" asks for a time, "kitne ka" for a price', () => {
@@ -63,8 +63,79 @@ test('choosing a campaign hides the others but keeps policies', () => {
 test('notes tell the AI where they come from', () => {
   const db = desk(); const notes = notesOf(db, { now: NOW });
   const line = noteLine(notes.find((n) => n.type === 'heard'), 3, db);
-  assert.match(line, /^\[3\] \(said live at 1:12:40; Launch Lab\)/);
+  assert.match(line, /^\[3\] \(said live on 3 Jan at 1:12:40; Launch Lab\)/);
   assert.match(line, /his words/);
+});
+// ---------------------------------------------------------------- updates are for the AI, not only for show
+const ist = (day, time = '10:00') => `2027-01-${day}T${time}:00+05:30`;
+const ask = (db, q, opts = {}) => new Finder(notesOf(db, { now: NOW }), { now: NOW }).pick(q, opts);
+const told = (db, q, opts) => ask(db, q, opts).map((n, i) => noteLine(n, i + 1, db)).join('\n');
+
+test('the team’s latest updates reach the AI with every question, whatever words it uses', () => {
+  const db = desk();
+  db.update.u1 = { id: 'u1', campaign: 'five', kind: 'team', text: 'Aaj ka session 9 PM par shift ho gaya hai.', by: 'Isha', at: ist('05', '09:00') };
+  db.update.u2 = { id: 'u2', campaign: '', kind: 'team', text: 'Payment page is down till 6 PM.', by: 'Isha', at: ist('04') };
+  db.update.old = { id: 'old', campaign: 'five', kind: 'team', text: 'The poster is being printed.', by: 'Isha', at: '2026-12-10T10:00:00Z' };
+  db.update.other = { id: 'other', campaign: 'old', kind: 'team', text: 'The challenge group is closed.', by: 'Isha', at: ist('05', '09:30') };
+  for (const q of ['link nahi mila mujhe', 'certificate milega kya', 'studio free months', 'xyz']) {
+    const text = told(db, q, { campaign: 'five' });
+    assert.match(text, /latest update, confirmed by Isha on 5 Jan; Launch Lab\) Aaj ka session 9 PM/, q); assert.match(text, /Payment page is down/, q);
+    assert.ok(!/poster|challenge group/.test(text), `${q}: nothing old, nothing from another campaign`);
+  }
+  // nothing chosen: news of campaigns that are running comes along, news of ended ones doesn't
+  assert.match(told(db, 'link nahi mila mujhe', { lean: { five: 0.3, old: -0.25 } }), /9 PM/); assert.ok(!/challenge group/.test(told(db, 'link nahi mila mujhe', { lean: { five: 0.3, old: -0.25 } })));
+  const many = desk(); for (let i = 0; i < 40; i++) many.update[`m${i}`] = { id: `m${i}`, campaign: 'five', kind: 'team', text: `News number ${i} about something else entirely. `.repeat(6), by: 'Isha', at: ist('04', `${String(i % 24).padStart(2, '0')}:${String(i).padStart(2, '0')}`) };
+  const notes = ask(many, 'studio free me kitne mahine milega?', { campaign: 'five' }); assert.equal(notes[0].type, 'heard', 'the answer still comes first'); assert.ok(notes.filter((n) => n.news).length <= 3, 'a few, so the answer isn’t buried');
+});
+test('a page that changed: the AI knows what it says now and what it said before', () => {
+  const db = desk();
+  db.update.c1 = { id: 'c1', campaign: 'five', kind: 'agent', by: 'Agent', text: 'The page “Launch Lab” changed.', at: ist('03'), page: 'reg', changed: { added: ['Starter Pass ₹5,999'], gone: ['Starter Pass ₹6,999'] } };
+  db.update.c2 = { id: 'c2', campaign: 'five', kind: 'agent', by: 'Agent', text: 'The page “Launch Lab” changed.', at: ist('04'), page: 'reg', changed: { added: ['Starter Pass ₹4,999'], gone: ['Starter Pass ₹5,999'] } };
+  const text = told(db, 'starter pass ka price page par alag dikh raha hai', { campaign: 'five' });
+  assert.match(text, /changed on 4 Jan; Launch Lab\).*Now it says “Starter Pass ₹4,999”\. It no longer says “Starter Pass ₹5,999”/); assert.ok(!/6,999/.test(text), 'only the newest change counts');
+  db.page.reg.hidden = true; assert.ok(!/4,999/.test(told(db, 'starter pass price', { campaign: 'five' })), 'a page that was removed isn’t used');
+});
+test('"kal ke webinar mein kya bataya" is answered from that whole session', () => {
+  const db = desk();
+  const hear = (id, title, day, about, text) => { db.session[id] = { id, campaign: '', title, start: ist(day, '19:30'), minutes: 90, status: 'done' }; db.heard[id] = { id, about: [about], points: [{ t: 60, k: 'agenda', text: 'He taught funnels.' }, { t: 120, k: 'offer', text }] }; };
+  hear('a', 'Onboarding Webinar', '02', 'Setting up the account.', 'Everyone gets a setup call.'); hear('b', 'Onboarding Webinar', '04', 'Connecting a domain.', 'Domain help is free this month.'); hear('c', 'Growth Class', '03', 'Running ads.', 'The ads checklist is free.');
+  const first = (q) => ask(db, q).slice(0, 2).map((n) => (n.type === 'digest' ? n.session : n.type));
+  assert.equal(first('kal ke webinar me kya bataya?')[0], 'b'); assert.equal(first('what was covered in the last webinar')[0], 'b'); assert.equal(first('growth class me kya sikhaya')[0], 'c');
+  assert.deepEqual(first('onboarding webinar mein kya bataya tha').sort(), ['a', 'b']);
+  assert.match(told(db, 'kal ke webinar me kya bataya?'), /^\[1\] \(said live on 4 Jan; Onboarding Webinar\) “Onboarding Webinar”, .*About: Connecting a domain\. Main points: Domain help is free this month\./);
+  assert.notEqual(first('sir ne webinar me kya bola tha studio free hai?')[0], 'digest'); assert.ok(!ask(db, 'sir ne webinar me kya bola tha studio free hai?')[0].key.startsWith('d:'), 'one thing he said is answered from that point');
+});
+test('said in every session: the newest one is used, once', () => {
+  const db = desk(); delete db.heard.s1; delete db.script.s1;
+  for (const [i, day] of ['28', '30', '04'].entries()) { const id = `w${i}`; db.session[id] = { id, campaign: '', title: 'Onboarding Webinar', start: day === '04' ? ist('04', '19:30') : `2026-12-${day}T19:30:00+05:30`, minutes: 60, status: 'done' }; db.heard[id] = { id, about: [], points: [{ t: 50, k: 'offer', text: day === '04' ? 'New members get a free setup call within 7 days.' : 'New members get a free setup call in 7 days.' }] }; }
+  const calls = ask(db, 'setup call free hai kya').filter((n) => n.type === 'heard'); assert.equal(calls.length, 1); assert.equal(calls[0].session, 'w2');
+});
+test('an answer prepared before an update about the same thing isn’t offered as ready', () => {
+  const db = desk();
+  db.brief.five = { id: 'five', made_at: ist('03'), questions: [{ q: 'Is the Starter Pass price ₹4,999?', a: 'Yes, the Starter Pass costs ₹4,999.', src: ['p:reg:0'] }] };
+  const f = () => new Finder(notesOf(db, { now: NOW }), { now: NOW });
+  assert.equal(f().ready('starter pass price ₹4,999 hai?', { campaign: 'five' }).length, 1);
+  db.update.p = { id: 'p', campaign: 'five', kind: 'team', text: 'Starter Pass price is ₹5,999 from today.', by: 'Isha', at: ist('04') };
+  assert.equal(f().ready('starter pass price ₹4,999 hai?', { campaign: 'five' }).length, 0);
+  assert.equal(f().ready('certificate milega kya', { campaign: 'five' })[0].note.by, 'Arman sir', 'other answers stay');
+});
+test('nothing on the desk is left out of what the AI can use', () => {
+  const db = desk(); const at = ist('04');
+  Object.assign(db.campaign.five, { note: 'Zebra seats are reserved.', by: 'Isha', note_at: at });
+  db.brief.five = { id: 'five', made_at: at, offers: [{ name: 'Yak pass', price: '₹1', src: ['p:reg:0'] }], bonuses: [{ name: 'Walrus kit', who: 'all', src: ['p:reg:1'] }], who_gets_what: [{ who: 'Otters', gets: 'a badge', src: ['h:s1:0'] }], fine_print: [{ point: 'Lemur storage is extra', src: ['h:s1:0'] }], live_only: [{ claim: 'Panda access', src: ['h:s1:0'] }], mixups: [{ thinks: 'Koala is free', actually: 'It is not', say: '', src: ['h:s1:0'] }], questions: [{ q: 'Is there a giraffe?', a: 'Yes, a giraffe.', src: ['p:reg:0'] }], refund: { text: 'Badger refunds take 7 days.', src: ['p:terms:0'] }, join: { text: 'Join with the moose form.', src: ['p:reg:0'] }, links: [{ label: 'Falcon page', url: 'https://x.test/falcon', src: ['p:reg:0'] }] };
+  db.read.reg.facts.push({ k: 'other', t: 'Hippo is on the page.', q: '' }); db.read.reg.blocks.push({ h: 0, t: 'Rhino wrote this line.' }); db.read.reg.more = [{ url: 'u', title: 'Checkout', blocks: [{ h: 0, t: 'Camel checkout.' }] }]; db.read.reg.images = [{ text: 'Tiger picture.' }];
+  db.heard.s1.points.push({ t: 9, k: 'bonus', text: 'Puffin bonus for all.' }); db.script.s1.passages.push({ id: 1, t0: 5, t1: 9, text: 'Meerkat was mentioned.' }); db.script.s1.host.push({ t: 3, text: 'Gecko form https://x.test/gecko', links: ['https://x.test/gecko'] });
+  db.session.s1.note = 'Bring a parrot.'; db.answer.y = { id: 'y', campaign: 'five', q: 'Is there an iguana?', a: 'The iguana is real.', by: 'Isha', at };
+  db.update.t = { id: 't', campaign: 'five', kind: 'team', text: 'Lobster night is on.', by: 'Isha', at }; db.update.c = { id: 'c', campaign: 'five', kind: 'agent', page: 'reg', changed: { added: ['Squid day'], gone: [] }, text: 'x', at };
+  for (const w of 'zebra yak walrus otters lemur panda koala giraffe badger moose falcon hippo rhino camel tiger puffin meerkat gecko parrot iguana lobster squid'.split(' ')) assert.match(told(db, w, { campaign: 'five' }), new RegExp(w, 'i'), w);
+  const whole = ask(db, 'hello', { campaign: 'five', whole: true, budget: 40000, max: 320 }); const all = notesOf(db, { now: NOW }); assert.ok(whole.length >= all.length - 1, `an AI that can read it all gets it all: ${whole.length} of ${all.length}`);
+  // taken back: what rested on it goes too
+  db.brief.five.offers = [{ name: 'Lobster offer', price: '₹9', src: ['u:t'] }]; assert.match(told(db, 'lobster offer', { campaign: 'five' }), /Lobster offer/); delete db.update.t; assert.ok(!/lobster/i.test(told(db, 'lobster offer', { campaign: 'five' })));
+});
+test('which update, session or page a reply rested on', () => {
+  const db = desk(); db.update.t = { id: 't', campaign: 'five', kind: 'team', text: 'Studio form is open.', by: 'Isha', at: ist('04') };
+  db.brief.five = { id: 'five', made_at: ist('04'), fine_print: [{ point: 'Studio storage is extra', src: ['h:s1:0', 'u:t'] }] }; const notes = notesOf(db, { now: NOW }); const of = (type) => sourcesOf(notes.find((n) => n.type === type));
+  assert.deepEqual([of('update'), of('heard'), of('hostchat'), of('pagefact'), of('fact').sort(), of('calendar')], [['u:t'], ['s:s1'], ['s:s1'], ['p:reg'], ['s:s1', 'u:t'], []]);
 });
 test('brief codes lead back to the exact words', () => {
   const db = desk();

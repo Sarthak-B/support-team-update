@@ -17,7 +17,10 @@ export const askSystem = (lang) => `You write replies for the support team of Fl
 
 What to say
 - Use only the notes. Never add a price, date, link, number or promise that isn't in them.
-- Every note says where it comes from. "Confirmed by" someone in the team wins over everything else, then the newer note.
+- Every note says where it comes from and when. If notes disagree, "confirmed by" someone in the team wins over everything else, then the newest note.
+- Notes marked "latest update" are news. If one changes what this customer should hear, use it, even if they didn't ask about it. If it has nothing to do with their question, leave it out.
+- "Today", "tonight" or "this week" in a note counts from that note's own date. Compare it with now: never offer something that has already ended.
+- "Rough captions" may be misheard. Never give a price, a date or a promise that rests only on those; put it in "ask".
 - If something was said live but isn't written on the page, tell the customer what Sir said and warn the teammate in "know" that it isn't on the page.
 - If a condition limits what this customer gets (who is eligible, a deadline, something that costs extra, like credits), say it plainly in the reply. Never hide it.
 - If the notes disagree or don't cover the question, don't guess. Give what is certain, say our team will confirm the rest, and write the exact question for a senior in "ask".

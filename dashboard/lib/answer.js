@@ -1,9 +1,9 @@
 // Turns a customer's message into a reply, using only what the desk knows.
-import { desk, finder, save, local, stamp } from './desk.js';
+import { desk, finder, save, local, stamp, sync } from './desk.js';
 import { groqJson } from '../../core/groq.mjs';
 import { askPrompt, askSystem } from '../../core/prompts.mjs';
 import { ASK_SHAPE } from '../../core/prompts.mjs';
-import { noteLine, showDate, showTime } from '../../core/records.mjs';
+import { noteLine, rows, showDate, showTime, sourcesOf } from '../../core/records.mjs';
 import { clip, detectLang, squash } from '../../core/text.mjs';
 import { redact } from '../../core/captions.mjs';
 import { backed, strangeLinks } from '../../core/check.mjs';
@@ -34,8 +34,12 @@ export function settle(r, notes, message) {
   return { found: found === 'yes' && (dropped || reply.some((x) => x.odd)) ? 'partly' : found, reply, know, ask: squash(r.ask), look: squash(r.look) };
 }
 
+// An update may have come in a moment ago. Look first, but don't keep support waiting for it.
+const freshen = () => (Date.now() - desk.lastSync < 1500 ? null : Promise.race([sync(), new Promise((r) => setTimeout(r, 1500))]).catch(() => {}));
+
 export async function answer({ message, campaign = '', lang = '', extra = '', only = null, onStep = () => {}, signal }) {
   const started = Date.now(); const safe = redact(clip(message, 2200)); const say = lang || detectLang(message);
+  if (!only) await freshen();
   const { finder: f, lean } = finder();
   let notes = only || f.pick(safe, { campaign, lean });
   onStep({ notes: notes.length, all: f.notes.length });
@@ -61,6 +65,14 @@ export function asEmail(r, name = '') {
 
 // What gets asked, saved now and then, so the patterns of today's questions are never lost
 let waiting = []; let timer = 0;
+// which updates, sessions and pages the sentences of a reply rest on
+export const usedIn = (r) => [...new Set(list(r.reply).flatMap((x) => list(x.s)).map((n) => r.notes[n]).filter(Boolean).flatMap(sourcesOf))].slice(0, 14);
+// how many replies used each of them
+export function uses() {
+  const count = new Map();
+  for (const row of [...rows(desk.db, 'log').flatMap((l) => list(l.rows)), ...waiting]) for (const k of new Set(list(row.used))) count.set(k, (count.get(k) || 0) + 1);
+  return count;
+}
 const device = () => { let d = local.get('device'); if (!d) { d = Math.random().toString(36).slice(2, 8); local.set('device', d); } return d; };
 export function note(row) {
   waiting.push({ at: new Date().toISOString(), by: desk.me?.name || '', ...row, q: redact(clip(row.q, 400)) });
@@ -68,8 +80,8 @@ export function note(row) {
 }
 export function flush() {
   if (!waiting.length || !desk.key) return;
-  const rows = waiting; waiting = []; const id = `${new Date().toISOString().slice(0, 10)}-${device()}`;
+  const mine = waiting; waiting = []; const id = `${new Date().toISOString().slice(0, 10)}-${device()}`;
   const was = desk.db.log[id]?.rows || [];
-  save('log', id, { id, rows: [...was, ...rows].slice(-400) }).catch(() => { waiting = rows.concat(waiting); });
+  save('log', id, { id, rows: [...was, ...mine].slice(-400) }).catch(() => { waiting = mine.concat(waiting); });
 }
 export const makeAnswer = (id, { q, a, campaign, also = [], from_question = '' }) => ({ id, q: squash(q), a: a.trim(), campaign: campaign || '', also, from_question, ...stamp() });

@@ -1,10 +1,11 @@
 // Calendar: what is coming, what has happened, and the replay link for each.
 import { h, icon, raw, when as show, toast, linkify } from '../lib/dom.js';
 import { desk, newIdSafe, save, change, remove, sendJob, stamp, jobFor } from '../lib/desk.js';
+import { uses } from '../lib/answer.js';
 import { readSession } from '../lib/files.js';
 import { KINDS, byStart, dayKey, sessionEnd, sessionState, showDate, showTime, when } from '../../core/records.mjs';
 import { clock, clip, squash, toLatin } from '../../core/text.mjs';
-import { campaignName, campaignOptions, copyBtn, dayTime, empty, list, notSaved, openLink, pick, plural, progressFor, settings, sheet, until } from './parts.js';
+import { campaignName, campaignOptions, copyBtn, dayTime, empty, inUse, list, notSaved, openLink, pick, plural, progressFor, settings, sheet, until } from './parts.js';
 
 const C = { month: null, find: '', part: 'said' };
 const HUES = ['#4ade80', '#93b7ff', '#ffbb3d', '#d0abff', '#5fd8d0', '#ff9d8c', '#c8dd5c'];
@@ -47,7 +48,7 @@ const KIND_ORDER = ['who', 'offer', 'price', 'bonus', 'condition', 'refund', 'da
 function said(s, heard) {
   if (!heard) return '';
   const groups = KIND_ORDER.map((k) => [k, list(heard.points).filter((p) => p.k === k)]).filter(([, p]) => p.length);
-  return h`${show(heard.same_as, () => h`<p class="soft small">This was the same recording as “${desk.db.session[heard.same_as]?.title || 'an earlier session'}”, so its notes were used.</p>`)}${groups.map(([k, pts]) => h`<div class="part"><h3>${KINDS[k]}</h3><ul style="display:grid;gap:8px">${pts.map((p) => h`<li class="src o-live"><p>${linkify(p.text)}</p><div class="meta"><span class="num">at ${clock(p.t)}</span>${show(p.said, () => h`<span>“${clip(p.said, 150)}”</span>`)}${show(p.sure === false, () => h`<span class="pill warn">Captions unclear</span>`)}</div></li>`)}</ul></div>`)}`;
+  return h`${show(groups.length, () => inUse(uses().get(`s:${s.id}`)))}${show(heard.same_as, () => h`<p class="soft small">This was the same recording as “${desk.db.session[heard.same_as]?.title || 'an earlier session'}”, so its notes were used.</p>`)}${groups.map(([k, pts]) => h`<div class="part"><h3>${KINDS[k]}</h3><ul style="display:grid;gap:8px">${pts.map((p) => h`<li class="src o-live"><p>${linkify(p.text)}</p><div class="meta"><span class="num">at ${clock(p.t)}</span>${show(p.said, () => h`<span>“${clip(p.said, 150)}”</span>`)}${show(p.sure === false, () => h`<span class="pill warn">Captions unclear</span>`)}</div></li>`)}</ul></div>`)}`;
 }
 function words(s, script) {
   const q = squash(C.find).toLowerCase(); const like = toLatin(q);

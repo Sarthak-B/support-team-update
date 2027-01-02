@@ -11,6 +11,10 @@ export const settings = () => desk.db.setting.main || {};
 export const seniors = () => (list(settings().seniors).length ? settings().seniors : ['Arman sir', 'Saurabh sir', 'Marketing']);
 export const campaignName = (id) => desk.db.campaign[id]?.name || '';
 
+export const hasAi = () => !!(desk.bundle?.groq || desk.bundle?.claude);
+// Says that the AI answers from this, and how often it already did
+export const inUse = (n = 0) => show(hasAi(), () => h`<p class="use">${icon('check')}<span>The AI uses this${show(n, () => h`, in <b class="num">${n}</b> ${n === 1 ? 'reply' : 'replies'} so far`)}</span></p>`);
+
 export const origin = (o) => h`<span class="origin o-${o}">${ORIGIN[o] || ''}</span>`;
 export function ago(v) {
   const t = when(v); if (!t) return '';
@@ -69,7 +73,7 @@ export function progress(j) {
   if (!j) return '';
   const names = DOING[j.kind] || PHASES; const at = j.status === 'running' ? Math.max(0, j.phase ?? 0) : -1;
   return h`<div class="run" role="status"><div class="line"><b>${j.what || 'The agent is working'}</b>${show(j.by && j.by !== desk.me?.name, () => h`<span class="soft small">started by ${j.by}</span>`)}</div>
-    <ol>${names.map((n, i) => h`<li class="${i < at ? 'did' : i === at ? 'now' : ''}">${i < at ? icon('check') : i === at ? raw('<span class="spin"></span>') : ''}${n}</li>`)}</ol>
+    <ol>${names.map((n, i) => h`<li class="${i < at ? 'did' : i === at ? 'doing' : ''}">${i < at ? icon('check') : i === at ? raw('<span class="spin"></span>') : ''}${n}</li>`)}</ol>
     ${show(at < 0, () => h`<p class="soft small">Waking up the agent. This usually takes half a minute.</p>`)}</div>`;
 }
 export const progressFor = (id) => progress(jobFor(id));

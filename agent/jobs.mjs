@@ -5,7 +5,7 @@
 import path from 'node:path';
 import { newId } from '../core/crypto.mjs';
 import * as P from '../core/prompts.mjs';
-import { rows, when, DAY, matchSession, campaignState, notesOf, noteLine, showDate, showTime } from '../core/records.mjs';
+import { rows, when, DAY, matchSession, campaignState, notesOf, noteLine, shortDay, showDate, showTime } from '../core/records.mjs';
 import { clip, clock, detectLang, likeness, squash, tokensOf } from '../core/text.mjs';
 import { redact, passages, parsePlainTranscript } from '../core/captions.mjs';
 import { Finder } from '../core/search.mjs';
@@ -19,8 +19,11 @@ const WORK = process.env.WORK_DIR || '.work';
 const nowIso = () => new Date().toISOString();
 const list = (x) => (Array.isArray(x) ? x : []);
 const problem = (e) => ({ message: e.expected || e.kind ? e.message : 'Something went wrong while doing this.', hint: e.hint || '', kind: e.kind || '' });
+const count = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+// Puts a line under Updates. A session has one line of its own, which is renewed when more is known about it.
 async function tell(store, campaign, text, more = {}) {
-  const id = `a-${Date.now().toString(36)}${newId(4)}`;
+  const same = more.session && rows(store.db, 'update').find((u) => u.kind === 'agent' && u.session === more.session);
+  const id = same?.id || `a-${Date.now().toString(36)}${newId(4)}`;
   await store.put('update', id, { id, kind: 'agent', campaign: campaign || '', text, at: nowIso(), by: 'Agent', ...more });
 }
 
@@ -102,6 +105,7 @@ async function understandPages(ctx, items) {
     await store.put('read', it.id, { id: it.id, ...read, facts, ai: ctx.aiProblem ? '' : ai.name, ...(changed ? { changed, changed_at: nowIso() } : { changed: before?.changed, changed_at: before?.changed_at }) });
     if (thumb) await store.put('thumb', it.id, { id: it.id, img: thumb });
     if (changed && (changed.added.length || changed.gone.length)) await tell(store, p.campaign, `The page “${clip(read.title, 60)}” changed.`, { changed, page: it.id });
+    else if (!before?.hash && !p.campaign) await tell(store, '', `Read “${clip(read.title || p.name || p.url, 60)}”: ${count(facts.length, 'fact')} support can use.`, { page: it.id }); // a campaign's pages are told with its brief
     if (p.campaign && db.campaign[p.campaign]) touched.add(p.campaign);
     report.push({ id: it.id, title: clip(read.title, 80), lines: read.blocks.length, facts: facts.length, changed: !!changed });
   }
@@ -125,6 +129,16 @@ async function rebrief(ctx, cid) {
     if (q) bits.push(`${q.split(':')[1]} ${q.endsWith(':1') ? 'question needs' : 'questions need'} an answer from a senior.`);
     if (bits.length) await tell(store, cid, bits.join(' '));
   } catch (e) { ctx.aiProblem = problem(e); log(`The brief wasn't finished: ${e.kind || e.name}`); }
+}
+
+// Campaigns whose brief is older than what the team said since: an update, an answer, a note, or one that was taken back
+export function outdated(db) {
+  return rows(db, 'campaign').filter((c) => {
+    const b = db.brief[c.id];
+    if (!b || c.hidden || !['on', 'upcoming'].includes(campaignState(c, db))) return false;
+    const said = [...rows(db, 'update').filter((u) => u.campaign === c.id && u.kind !== 'agent'), ...rows(db, 'answer').filter((a) => a.campaign === c.id)];
+    return Math.max(0, when(c.note_at), ...said.map((x) => when(x.at))) > when(b.made_at) || [...new Set(JSON.stringify(b).match(/"[ua]:[\w-]+"/g) || [])].some((x) => { const [k, id] = x.slice(1, -1).split(':'); return !db[k === 'u' ? 'update' : 'answer'][id]; });
+  }).map((c) => c.id);
 }
 
 // ---------------------------------------------------------------- sessions
@@ -205,7 +219,7 @@ async function understandSessions(ctx, ids) {
     if (!s) continue;
     try {
       const h = ctx.ai.ready ? await hear(ctx, id) : null;
-      if (h && !h.same_as && !ctx.store.db.script[id].ears?.left) await tell(ctx.store, s.campaign, `Went through “${clip(s.title, 60)}”: ${h.points.length} things support should know${h.links.length ? `, ${h.links.length} links from the chat` : ''}.`, { session: id });
+      if (h && !h.same_as && !ctx.store.db.script[id].ears?.left) await tell(ctx.store, s.campaign, `Went through “${clip(s.title, 60)}” of ${shortDay(s.start)}: ${count(h.points.length, 'thing')} support should know${h.links.length ? ` and ${count(h.links.length, 'link')} from the chat` : ''}.`, { session: id });
       if (s.campaign) touched.add(s.campaign);
       report.push({ id, title: s.title, points: h?.points.length || 0 });
     } catch (e) { ctx.aiProblem = problem(e); ctx.log(`A session wasn't finished: ${e.kind || e.name}`); report.push({ id, title: s.title, ...problem(e) }); }
@@ -351,7 +365,8 @@ export const JOBS = {
       // unchanged pages only get a new "last read" time once a day; no AI, no noise
       const pages = await understandPages(ctx, s.pages.filter((p) => p.error || ctx.store.db.read[p.id]?.hash !== p.read.hash || !ctx.store.db.read[p.id]?.ai));
       for (const p of s.pages) { const r = ctx.store.db.read[p.id]; if (!p.error && r && r.hash === p.read.hash) await ctx.store.put('read', p.id, { ...r, read_at: p.read.read_at, problem: undefined }); }
-      s.quiet = !heard.length && !pages.length && !s.zoomProblem && !s.pages.length;
+      const behind = ctx.ai.ready ? outdated(ctx.store.db).slice(0, 3) : []; for (const cid of behind) await rebrief(ctx, cid);
+      s.quiet = !heard.length && !pages.length && !s.zoomProblem && !s.pages.length && !behind.length;
       s.report = [...heard, ...pages];
       s.result = { zoom: s.zoom ? { accounts: s.zoom.accounts, webinars: s.zoom.webinars, added: ids.length, waiting: s.zoom.waiting, left: s.zoom.left } : null, zoom_problem: s.zoomProblem || null };
       if (s.zoom) s.zoom.items = [];
@@ -381,7 +396,8 @@ export const JOBS = {
     async understand(ctx, job, s) {
       const { store, ai } = ctx; const { db } = store;
       const finder = new Finder(notesOf(db));
-      const notes = ai.claude ? finder.pick(job.q, { campaign: job.campaign, budget: 40000, max: 320 }) : finder.pick(job.q, { campaign: job.campaign });
+      const lean = Object.fromEntries(rows(db, 'campaign').map((c) => [c.id, campaignState(c, db) === 'ended' ? -0.25 : 0.3]));
+      const notes = finder.pick(job.q, { campaign: job.campaign, lean, ...(ai.claude ? { budget: 40000, max: 320, whole: true } : {}) });
       const lang = job.lang || detectLang(job.q);
       const r = await ai.json({ system: P.askSystem(lang), prompt: P.askPrompt({ message: redact(clip(job.q, 2500)), notes: notes.map((n, i) => noteLine(n, i + 1, db)).join('\n'), now: `${showDate(Date.now(), { year: true })}, ${showTime(Date.now())} IST` }), shape: P.ASK_SHAPE, maxOut: 1100 });
       const used = [...new Set(list(r.reply).flatMap((x) => list(x.s)))].filter((n) => notes[n - 1]);

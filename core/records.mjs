@@ -50,6 +50,8 @@ export function showTime(v) {
   return new Intl.DateTimeFormat('en-IN', { timeZone: IST, hour: 'numeric', minute: '2-digit', hour12: true }).format(t)
     .replace(/\u202f|\u00a0/g, ' ').replace(/\b(am|pm)\b/i, (m) => m.toUpperCase());
 }
+// "2 Jan", the way the AI sees when something was said or changed
+export const shortDay = (v) => { const t = when(v); return t ? new Intl.DateTimeFormat('en-IN', { timeZone: IST, day: 'numeric', month: 'short' }).format(t) : ''; };
 export const sessionEnd = (s) => when(s.end) || (when(s.start) ? when(s.start) + (s.minutes || 150) * 60000 : 0);
 export function sessionState(s, now = Date.now()) {
   if (s.status === 'cancelled') return 'cancelled';
@@ -102,9 +104,9 @@ export function resolve(db, code) {
   if (k === 'h') {
     const h = db.heard[a]; const p = h?.points?.[+n]; const s = db.session[a];
     if (!h) return null;
-    return { origin: 'live', text: p?.said || p?.text || '', at: p?.t, name: s?.title || 'Session', session: a, url: s?.replay_url };
+    return { origin: 'live', text: p?.said || p?.text || '', at: p?.t, when: s?.start, name: s?.title || 'Session', session: a, url: s?.replay_url };
   }
-  if (k === 'u') { const u = db.update[a]; return u ? { origin: 'senior', text: u.text, name: u.by, when: u.at } : null; }
+  if (k === 'u') { const u = db.update[a]; return u && u.kind !== 'agent' ? { origin: 'senior', text: u.text, name: u.by, when: u.at } : null; }
   if (k === 'a') { const x = db.answer[a]; return x ? { origin: 'senior', text: x.a, name: x.by, when: x.at } : null; }
   if (k === 'c') { const c = db.campaign[a]; return c?.note ? { origin: 'senior', text: c.note, name: c.by } : null; }
   if (k === 'n') { const s = db.session[a]; return s ? { origin: 'plan', text: sessionLine(s), name: s.title, session: a } : null; }
@@ -127,6 +129,10 @@ export function sessionLine(s, now = Date.now()) {
 
 // ---------------------------------------------------------------- everything the desk knows, as searchable notes
 const list = (x) => (Array.isArray(x) ? x : []);
+// What matters most in a session, for support: what was offered and on what condition, before what was taught
+export const KIND_RANK = ['offer', 'price', 'bonus', 'who', 'condition', 'refund', 'date', 'join', 'promise', 'link', 'contact', 'faq', 'other', 'agenda'];
+export const bestPoints = (h, n) => list(h?.points).filter((p) => p.k !== 'agenda').sort((a, b) => (a.sure === false) - (b.sure === false) || KIND_RANK.indexOf(a.k) - KIND_RANK.indexOf(b.k)).slice(0, n);
+const inQuotes = (lines, n) => list(lines).slice(0, n).map((t) => `“${clip(t, 130)}”`).join(', ');
 export function notesOf(db, { now = Date.now() } = {}) {
   const out = [];
   const add = (n) => { const text = squash(n.text); if (text && !(n.campaign && db.campaign[n.campaign]?.hidden) && !(n.session && db.session[n.session]?.hidden)) out.push({ ...n, text, n: out.length }); };
@@ -136,23 +142,32 @@ export function notesOf(db, { now = Date.now() } = {}) {
     if (a.until && when(a.until) < now) continue;
     add({ key: `a:${a.id}`, type: 'answer', origin: 'senior', campaign: a.campaign || '', title: [a.q, ...list(a.also)].join(' / '), text: a.a, by: a.by, when: a.at, src: [`a:${a.id}`] });
   }
+  // Nothing under Updates is only for show. What the team posts is a note, and so is every page that changed;
+  // what the agent learned in a session follows below, point by point and as a summary.
+  const changed = new Map();
   for (const u of rows(db, 'update')) {
-    if (u.kind === 'agent') continue;
-    add({ key: `u:${u.id}`, type: 'update', origin: 'senior', campaign: u.campaign || '', title: `Update ${campName(u.campaign)}`, text: u.text, by: u.by, when: u.at, src: [`u:${u.id}`] });
+    if (u.kind !== 'agent') { add({ key: `u:${u.id}`, type: 'update', origin: 'senior', campaign: u.campaign || '', title: `Update ${campName(u.campaign)}`, text: u.text, by: u.by, when: u.at, src: [`u:${u.id}`] }); continue; }
+    if (u.changed && db.page[u.page] && !db.page[u.page].hidden && now - when(u.at) < 30 * DAY && when(u.at) > when(changed.get(u.page)?.at)) changed.set(u.page, u);
+  }
+  for (const u of changed.values()) {
+    const r = db.read[u.page]; const pg = db.page[u.page]; const { added, gone } = u.changed;
+    add({ key: `u:${u.id}`, type: 'change', origin: ['policy', 'help'].includes(pg.kind || r?.kind) ? 'policy' : 'page', campaign: pg.campaign || '', page: u.page, url: r?.final_url || pg.url, when: u.at, src: [],
+      title: `${r?.title || ''} page changed`, text: [`The page “${clip(r?.title || pg.url, 60)}” changed.`, list(added).length && `Now it says ${inQuotes(added, 6)}.`, list(gone).length && `It no longer says ${inQuotes(gone, 6)}.`].filter(Boolean).join(' ') });
   }
   for (const s of rows(db, 'session')) {
     if (s.status === 'cancelled') continue;
     add({ key: `n:${s.id}`, type: 'calendar', origin: 'plan', campaign: s.campaign || '', title: `${s.title} ${campName(s.campaign)} ${sessionState(s, now) === 'done' ? 'date replay recording link' : 'date time schedule join link'}`, text: sessionLine(s, now), session: s.id, src: [`n:${s.id}`],
-      near: when(s.start) ? 1 / (1 + Math.abs(when(s.start) - now) / (4 * DAY)) : 0, days: when(s.start) ? Math.round((Date.parse(dayKey(when(s.start))) - Date.parse(dayKey(now))) / DAY) : null });
+      near: when(s.start) ? 1 / (1 + Math.abs(when(s.start) - now) / (4 * DAY)) : 0, days: daysFrom(s.start, now) });
   }
   for (const c of rows(db, 'campaign')) {
-    if (c.note) add({ key: `c:${c.id}`, type: 'note', origin: 'senior', campaign: c.id, title: `${c.name} notes`, text: c.note, by: c.by, src: [] });
+    if (c.note) add({ key: `c:${c.id}`, type: 'note', origin: 'senior', campaign: c.id, title: `${c.name} notes`, text: c.note, by: c.by, when: c.note_at, src: [] });
   }
   for (const b of rows(db, 'brief')) {
     const c = b.id; const name = campName(c);
     const item = (type, title, text, src) => {
-      const codes = list(src); const os = originsOf(db, codes);
-      add({ key: `b:${c}:${type}:${out.length}`, type, origin: os[0] || 'page', origins: os, campaign: c, title: `${title}`, text, src: codes, at: codes.map((x) => resolve(db, x)).find((r) => r?.at)?.at });
+      const codes = list(src); const os = originsOf(db, codes); const found = codes.map((x) => resolve(db, x)).filter(Boolean);
+      if (codes.length && !found.length) return; // it rested on an update or page that was removed since
+      add({ key: `b:${c}:${type}:${out.length}`, type, origin: os[0] || 'page', origins: os, campaign: c, title: `${title}`, text, src: codes, at: found.find((r) => r.at)?.at, made: b.made_at, when: found.map((r) => r.when).filter(Boolean).sort().at(-1) });
     };
     for (const o of list(b.offers)) item('fact', `${name} offer price ${o.name || ''}`, [o.name, o.price && `Price: ${o.price}`, o.was && `(was ${o.was})`, o.what, o.condition && `Condition: ${o.condition}`, o.until && `Until: ${o.until}`, o.link && `Link: ${o.link}`].filter(Boolean).join('. '), o.src);
     for (const x of list(b.bonuses)) item('fact', `${name} bonus ${x.name || ''}`, [`Bonus: ${x.name}`, x.value && `worth ${x.value}`, x.who && `Who gets it: ${x.who}`, x.how && `How to claim: ${x.how}`, x.until && `Until: ${x.until}`].filter(Boolean).join('. '), x.src);
@@ -178,14 +193,18 @@ export function notesOf(db, { now = Date.now() } = {}) {
   for (const h of rows(db, 'heard')) {
     const s = db.session[h.id];
     if (!s) continue;
-    const base = { origin: 'live', campaign: s.campaign || '', session: h.id, url: s.replay_url };
-    list(h.points).forEach((p, i) => add({ ...base, key: `h:${h.id}:${i}`, type: 'heard', title: `${s.title} ${p.k || ''}`, text: p.text, quote: p.said, at: p.t, src: [`h:${h.id}:${i}`] }));
+    const base = { origin: 'live', campaign: s.campaign || '', session: h.id, url: s.replay_url, when: s.start };
+    list(h.points).forEach((p, i) => add({ ...base, key: `h:${h.id}:${i}`, type: 'heard', title: `${s.title} ${p.k || ''}`, text: p.text, quote: p.said, at: p.t, src: [`h:${h.id}:${i}`], ...(p.sure === false ? { rough: true } : {}) }));
+    // "what did Sir say yesterday?" is answered from the whole session, not from one point of it
+    const main = bestPoints(h, 5).filter((p) => p.sure !== false); const about = list(h.about).map(squash).filter(Boolean);
+    if (main.length || about.length) add({ ...base, key: `d:${h.id}`, type: 'digest', title: `${s.title} ${campName(s.campaign)} webinar session summary what was covered and told`, days: daysFrom(s.start, now), src: [],
+      text: [`“${clip(s.title, 60)}”, ${showDate(s.start)}.`, about.length && `About: ${clip(about.join(' '), 190).replace(/[.…]?$/, '.')}`, main.length && `Main points: ${main.map((p) => clip(p.text, 105).replace(/\.$/, '')).join('; ')}.`].filter(Boolean).join(' ') });
   }
   for (const k of rows(db, 'script')) {
     const s = db.session[k.id];
     if (!s) continue;
-    const base = { origin: 'live', campaign: s.campaign || '', session: k.id, url: s.replay_url, title: s.title };
-    list(k.passages).forEach((p) => add({ ...base, key: `s:${k.id}:${p.id}`, type: 'script', text: p.text, at: p.t0, src: [] }));
+    const base = { origin: 'live', campaign: s.campaign || '', session: k.id, url: s.replay_url, title: s.title, when: s.start };
+    list(k.passages).forEach((p) => add({ ...base, key: `s:${k.id}:${p.id}`, type: 'script', text: p.text, at: p.t0, src: [], ...(k.unclear && p.t0 >= (k.ears?.upTo || 0) ? { rough: true } : {}) }));
     list(k.host).filter((m) => m.links?.length || m.text.length > 30).forEach((m, i) => add({ ...base, key: `m:${k.id}:${i}`, type: 'hostchat', title: `${s.title} posted in chat link`, text: m.text, at: m.t, src: [] }));
   }
   for (const t of list(db.pattern.all?.themes)) {
@@ -193,6 +212,9 @@ export function notesOf(db, { now = Date.now() } = {}) {
   }
   return out;
 }
+
+// Days between today and a date in India: -1 was yesterday
+const daysFrom = (v, now) => (when(v) ? Math.round((Date.parse(dayKey(when(v))) - Date.parse(dayKey(now))) / DAY) : null);
 
 export function chunkBlocks(blocks, size = 700) {
   const out = []; let cur = '';
@@ -206,10 +228,22 @@ export function chunkBlocks(blocks, size = 700) {
   return out;
 }
 
-// One line per note, the way the AI sees it
+// The updates, sessions and pages a reply rested on, so the team can see that they are in use
+export function sourcesOf(n) {
+  const out = new Set(/^[uac]:/.test(n.key) ? [n.key] : []);
+  if (n.session && n.type !== 'calendar') out.add(`s:${n.session}`);
+  if (n.page) out.add(`p:${n.page}`);
+  for (const c of list(n.src)) { const [k, a] = c.split(':'); if (k !== 'n') out.add(`${k === 'h' ? 's' : k}:${a}`); }
+  return [...out];
+}
+
+// One line per note, the way the AI sees it: where it comes from, when, and what it says
 export function noteLine(n, i, db) {
-  const camp = db.campaign[n.campaign]?.name;
-  const where = { page: 'written on the page', live: n.at != null ? `said live at ${clock(n.at)}` : 'said live', senior: `confirmed by ${n.by || 'the team'}`, policy: 'policy', plan: 'calendar' };
+  const about = db.campaign[n.campaign]?.name || (n.origin === 'live' && db.session[n.session]?.title); const on = shortDay(n.when) && ` on ${shortDay(n.when)}`;
+  const where = {
+    page: n.type === 'change' ? `changed${on}` : 'written on the page', policy: n.type === 'change' ? `policy, changed${on}` : 'policy', plan: 'calendar',
+    live: `said live${on}${n.at != null ? ` at ${clock(n.at)}` : ''}${n.rough ? ', rough captions' : ''}`, senior: `confirmed by ${n.by || 'the team'}${on}`,
+  };
   const os = list(n.origins).length ? n.origins : [n.origin];
-  return `[${i}] (${os.map((o) => where[o]).join(' + ')}${camp ? `; ${clip(camp, 50)}` : ''}) ${n.type === 'ready' || n.type === 'answer' ? `Q: ${clip(n.title, 160)} A: ` : ''}${clip(n.text, 620)}${n.type === 'heard' && n.quote ? ` [his words: "${clip(n.quote, 120)}"]` : ''}`;
+  return `[${i}] (${n.news ? 'latest update, ' : ''}${os.map((o) => where[o]).join(' + ')}${about ? `; ${clip(about, 50)}` : ''}) ${n.type === 'ready' || n.type === 'answer' ? `Q: ${clip(n.title, 160)} A: ` : ''}${clip(n.text, 620)}${n.type === 'heard' && n.quote ? ` [his words: "${clip(n.quote, 120)}"]` : ''}`;
 }

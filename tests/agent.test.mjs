@@ -5,7 +5,8 @@ import path from 'node:path';
 import { CLAUDE, serve, sh, world } from './world.mjs';
 import { backed, iso } from '../agent/brief.mjs';
 import { wanted, captionsPending } from '../agent/zoom.mjs';
-import { voiceprint, sameVoice, pageChanges } from '../agent/jobs.mjs';
+import { outdated, voiceprint, sameVoice, pageChanges } from '../agent/jobs.mjs';
+import { emptyDb } from '../core/records.mjs';
 import { csvRows, checkUrl } from '../agent/page.mjs';
 
 const PAGE = (price) => `<!doctype html><title>Sample Workshop</title><style>.pop{display:none}.bar{position:fixed;top:0}</style>
@@ -54,12 +55,19 @@ test('a page link becomes facts, a brief, a calendar entry and questions for sen
   const ch = Object.values(await w.all('update')).find((u) => u.changed);
   assert.ok(ch.changed.added.some((l) => /₹999/.test(l)) && ch.changed.gone.some((l) => /₹499/.test(l)));
 
+  // someone moved the session to another day by hand: the next brief leaves that alone
+  const mine = Object.values(await w.all('session'))[0]; await w.put('session', mine.id, { ...mine, touched: true, start: '2027-01-12T20:00:00+05:30', replay_url: 'https://sb.flexifunnels.com/replay-x' });
+  await w.run('campaign', { id: 'c1' }, CLAUDE); const kept = Object.values(await w.all('session')); assert.equal(kept.length, 1); assert.deepEqual([kept[0].start, kept[0].replay_url], ['2027-01-12T20:00:00+05:30', 'https://sb.flexifunnels.com/replay-x']);
+
   // a page that doesn't exist is explained, not a crash
   await w.put('page', 'p2', { id: 'p2', campaign: 'c1', url: `${web.url}/gone` });
   const c = await w.run('page', { ids: ['p2'] }, CLAUDE);
   assert.equal(c.code, 0);
   const bad = Object.values(await w.all('job')).find((j) => j.about.includes('p2'));
   assert.equal(bad.status, 'failed'); assert.match(bad.error.message, /404/);
+  // a policy page belongs to no campaign, so it has a line of its own when it is read the first time
+  await w.put('page', 'rules', { id: 'rules', campaign: '', kind: 'policy', url: `${web.url}/checkout` }); await w.run('page', { ids: ['rules'] }, CLAUDE);
+  const news = () => w.all('update').then((u) => Object.values(u).filter((x) => x.page === 'rules')); assert.match((await news())[0].text, /^Read “Checkout”: \d+ facts? support can use\.$/); await w.run('page', { ids: ['rules'], force: true }, CLAUDE); assert.equal((await news()).length, 1, 'once');
   await w.put('page', 'p3', { id: 'p3', campaign: 'c1', url: `${web.url}/guard` });
   await w.run('page', { ids: ['p3'] }, CLAUDE);
   const shut = Object.values(await w.all('job')).find((j) => j.about.includes('p3')); assert.match(shut.error.message, /doesn’t let the agent in/); assert.match(shut.error.hint, /as a plan/);
@@ -122,6 +130,11 @@ test('uploaded captions, past queries, deep answers and the connection check', {
   const a = await w.run('session', { id: 's1' }, CLAUDE); assert.equal(a.code, 0, a.log);
   assert.equal((await w.all('heard')).s1.points[0].t, 720);
   assert.ok((await w.all('brief')).c1.live_only.length, 'the brief follows');
+  const line = async () => Object.values(await w.all('update')).filter((u) => u.session === 's1'); const [one] = await line(); assert.match(one.text, /^Went through “Day 1” of \d+ \w+: 1 thing support should know\.$/);
+  await w.run('session', { id: 's1' }, CLAUDE); const again = await line(); assert.equal(again.length, 1, 'gone through again: the same line is renewed'); assert.equal(again[0].id, one.id);
+  // the team posts an update: the brief is written again by itself, with the update in it
+  const wrote = (await w.all('brief')).c1.made_at; await w.put('update', 'u1', { id: 'u1', kind: 'team', campaign: 'c1', text: 'Studio is free for 3 months, not 6.', by: 'Priya', at: new Date().toISOString() });
+  const b = await w.run('watch', {}, CLAUDE); assert.equal(b.code, 0, b.log); const now = (await w.all('brief')).c1.made_at; assert.ok(now > wrote, 'a newer brief'); await w.run('watch', {}, CLAUDE); assert.equal((await w.all('brief')).c1.made_at, now, 'and only once');
   await w.put('bank', 'b1', { id: 'b1', rows: [{ q: 'recording kab milegi' }, { q: 'replay link please', n: 3 }] });
   await w.run('bank', {}, CLAUDE); assert.equal((await w.all('pattern')).all.total, 4);
   await w.run('ask', { q: 'agent free me milega kya? mera number 9876543210', campaign: 'c1', by: 'Priya' }, CLAUDE);
@@ -143,6 +156,14 @@ test('when Claude is at its limit, Groq takes over', { timeout: 60000 }, async (
   const r = await w.run('bank', {}, { ...CLAUDE, HOME: home, GROQ_API_KEY: 'k', GROQ_URL: g.url });
   assert.equal(r.code, 0, r.log); assert.equal(asked, 1);
   assert.equal((await w.all('pattern')).all.ai, 'Groq');
+});
+
+test('a brief is behind when the team said something since, or took something back', () => {
+  const db = emptyDb(); const at = (h) => new Date(Date.now() - h * 3600000).toISOString(); db.campaign.c = { id: 'c', name: 'C', created_at: at(50) }; db.brief.c = { id: 'c', made_at: at(5), fine_print: [{ point: 'x', src: ['p:1:0'] }] };
+  db.update.a = { id: 'a', kind: 'agent', campaign: 'c', at: at(1) }; db.update.o = { id: 'o', kind: 'team', campaign: 'other', at: at(1) }; assert.deepEqual(outdated(db), []);
+  db.update.u = { id: 'u', kind: 'team', campaign: 'c', at: at(1) }; assert.deepEqual(outdated(db), ['c']); db.update.u.at = at(9); assert.deepEqual(outdated(db), []);
+  db.answer.x = { id: 'x', campaign: 'c', at: at(2) }; assert.deepEqual(outdated(db), ['c']); delete db.answer.x; db.brief.c.fine_print[0].src = ['u:u']; assert.deepEqual(outdated(db), []); delete db.update.u; assert.deepEqual(outdated(db), ['c']);
+  db.campaign.c.status = 'ended'; assert.deepEqual(outdated(db), []);
 });
 
 test('small rules', () => {
