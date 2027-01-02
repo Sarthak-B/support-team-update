@@ -95,6 +95,12 @@ test('"the AI tool link from the live page, it was in the Zoom chat": the link i
   assert.equal(finder(db).links('discount calculate karne wala link')[0].link, 'https://sb.flexifunnels.com/price-sheet'); assert.match(sent(db, 'discount calculate karne wala link'), /Sir was saying just then: “.*discount calculate/);
   for (const q of ['refund milega kya', 'studio kitne mahine free hai', 'certificate milega?', 'kal ka session kitne baje hai']) assert.ok(!wantsLink(q), q);
 });
+test('the page they name doesn’t push the chat’s own links out of sight', () => {
+  const db = desk(); db.read.reg.links = ['Terms & Conditions', 'Privacy Policy', 'Earnings Disclaimer', 'DPA', 'About us', 'Our story', 'Careers'].map((text) => ({ text, url: `https://official.flexifunnels.com/${text.toLowerCase().replace(/\W+/g, '-')}` }));
+  for (let i = 0; i < 16; i++) db.script.d1.links.push({ url: `https://sb.flexifunnels.com/p${i}x`, t: 900 + i, n: 1, by: 'team', label: '', title: `Page ${i}` });
+  const got = finder(db).pick('can you give me the link given on the maker live page? it was in the zoom webinar chat').filter((n) => n.type === 'link'); assert.ok(got.filter((n) => n.from === 'chat').length >= 10, `${got.filter((n) => n.from === 'chat').length} from the chat`); assert.ok(got.filter((n) => n.small).length === 0, 'terms and privacy only when asked for');
+  assert.equal(finder(db).links('earnings disclaimer link')[0].link, 'https://official.flexifunnels.com/earnings-disclaimer');
+});
 test('buttons and links on a page can be asked for, and so can the page itself', () => {
   const db = desk(); const first = (q) => finder(db).links(q)[0].link;
   assert.equal(first('book my seat link'), 'https://sb.flexifunnels.com/checkout?id=77'); assert.equal(first('maker live page ka link'), 'https://sb.flexifunnels.com/maker-live'); assert.equal(first('privacy policy link'), 'https://official.flexifunnels.com/privacy-policy');
@@ -120,7 +126,7 @@ test('a link from someone the desk doesn’t know is shown to the team, never se
 });
 test('a second look keeps what was useful and brings what wasn’t seen yet', () => {
   const db = desk(); for (let i = 0; i < 30; i++) db.script.d1.links.push({ url: `https://sb.flexifunnels.com/extra-${i}`, t: 1000 + i, n: 1, by: 'team', label: `Extra ${i}` });
-  const f = finder(db); const one = f.pick('link chahiye'); const links = one.filter((n) => n.type === 'link'); assert.ok(links.length >= 6 && links.length <= 11, `${links.length} links`);
+  const f = finder(db); const one = f.pick('link chahiye'); const links = one.filter((n) => n.type === 'link'); assert.ok(links.length >= 10 && links.length <= 18, `${links.length} links`);
   const two = f.pick('worksheet link chahiye', { keep: [links[0]], skip: new Set(links.slice(1).map((n) => n.key)) }); assert.equal(two[0], links[0]); assert.ok(two.some((n) => /worksheet-1/.test(n.link || '')) || links.some((n) => /worksheet-1/.test(n.link))); assert.ok(!links.slice(1).some((n) => two.includes(n)));
 });
 test('the teammate reads names, never note numbers, and always has something to send', () => {

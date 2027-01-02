@@ -22,6 +22,7 @@ const PLACE = /\b(tools?|gpts?|prompts?|templates?|forms?|sheets?|files?|pdfs?|p
 const WHERE = /\b(where|kaha|kahan|kidhar|send|share|give|bhej\w*|dijiye|dijiyega|dedo|de do|dena|dedijiye|open|khul\w*|download|(nahin?|nhi|nai) mil\w*|not (get|got|received|found)|didn'?t (get|receive|find))\b/;
 // the asking itself, and where they saw it, say nothing about what the link is for
 const AROUND = /\b(links?|lnk|urls?|give|gave|given|send|sent|shared?|bhej\w*|dijiye\w*|dijie\w*|de|do|dedo|dena|chahiye|chaiye|mil[aei]\w*|zoom|chat|webinar|ct ?vtt|vtt|captions?|transcript|recorded|files?|pages?|posted?|put|where|kahan?|kidhar|find|found|please|customer|asking|wants?|need)\b/g;
+const IN_CHAT = /\b(chat|zoom|webinar|session|class|live|ct ?vtt|vtt|captions?|diya|bheja|bataya)\b/; // they say it was given in a session
 const whatFor = (query) => { const q = toLatin(query).toLowerCase().replace(/https?:\S+/g, ' ').replace(AROUND, ' '); return topics(q).size ? q : query; };
 export const wantsLink = (query) => { const q = toLatin(query).toLowerCase(); return LINK.test(q) || (PLACE.test(q) && WHERE.test(q)); };
 
@@ -157,11 +158,11 @@ export class Finder {
   // least: how close a link's words have to come to those of the best one, 0 to 1
   links(query, { campaign = '', lean = {}, max = 10, skip = new Set(), everywhere = false, least = 0 } = {}) {
     const score = new Map(this.find(/https?:\/\//.test(query) ? query : whatFor(query), { campaign: everywhere ? '' : campaign, lean, limit: 500, types: ['link'] }).map((r) => [r.note, r.score])); const top = Math.max(1e-6, ...score.values());
-    const out = new Map();
+    const out = new Map(); const inChat = IN_CHAT.test(toLatin(query).toLowerCase());
     for (const n of this.notes) {
       if (n.type !== 'link' || skip.has(n.key) || (!everywhere && campaign && n.campaign && n.campaign !== campaign)) continue;
       if ((score.get(n) || 0) / top < least) continue;
-      const v = (score.get(n) || 0) / top + (when(n.when) ? 0.2 / (1 + this.age(n) / 10) : 0) + (n.from === 'team' || n.from === 'chat' ? 0.08 : 0) - (n.loose ? 0.3 : 0) - (n.gone ? 0.3 : 0) + (!campaign && n.campaign ? (lean[n.campaign] || 0) * 0.3 : 0);
+      const v = (score.get(n) || 0) / top + (when(n.when) ? 0.2 / (1 + this.age(n) / 10) : 0) + (n.from === 'team' || n.from === 'chat' ? 0.08 : 0) + (inChat && n.places ? 0.3 : 0) - (n.small ? 0.2 : 0) - (n.loose ? 0.3 : 0) - (n.gone ? 0.3 : 0) + (!campaign && n.campaign ? (lean[n.campaign] || 0) * 0.3 : 0);
       const k = bareLink(n.link); if (!(out.get(k)?.v >= v)) out.set(k, { n, v });
     }
     return [...out.values()].sort((a, b) => b.v - a.v).slice(0, max).map((x) => x.n);
@@ -184,7 +185,7 @@ export class Finder {
       if (used + cost > budget) return;
       out.push(n); seen.add(sig); used += cost; if (from) told[from] = (told[from] || 0) + 1;
     };
-    keep.forEach(take); if (linky) budget -= 1000; // room for the links
+    keep.forEach(take); if (linky) budget -= 1250; // room for the links: a dozen or more, and the rest in a second look
     this.recap(query, opts.campaign).forEach(take);
     const top = found[0]?.score || 0;
     for (const r of found) {
@@ -198,7 +199,7 @@ export class Finder {
       if (out.length === 3) this.beside(out.slice(), opts.campaign || out.find((n) => n.campaign)?.campaign || '').forEach(take);
     }
     if (out.length && out.length < 3) this.beside(out.slice(), opts.campaign || out.find((n) => n.campaign)?.campaign || '').forEach(take);
-    if (linky) { budget += 1000; max += 10; this.links(query, { ...opts, skip, everywhere, max: 10 }).forEach(take); }
+    if (linky) { budget += 1250; max += 16; this.links(query, { ...opts, skip, everywhere, max: 16 }).forEach(take); }
     // the news comes on top of that, so it never pushes an answer out
     const likely = opts.campaign || out.find((n) => n.campaign)?.campaign || '';
     const news = this.news({ campaign: opts.campaign, likely, lean: opts.lean, max: LATELY.test(toLatin(query).toLowerCase()) ? 6 : 3 });

@@ -198,17 +198,19 @@ export function linkBook(db) {
   }
   return [...book.values()];
 }
+// The same few at the bottom of every page. They are found by their own name, not by the page's.
+const SMALL = /\b(terms|privacy|disclaimer|dpa|cookies?|gdpr|data processing|copyright)\b/i;
 function linkNote(e, db) {
   const rank = { team: 0, chat: 1, page: 2, site: 2, brief: 3, calendar: 4 }; const r = (x) => (x.kind === 'chat' && x.by !== 'team' ? 2.5 : rank[x.kind]);
   const seen = [...e.seen].sort((a, b) => r(a) - r(b) || when(b.when) - when(a.when)); const best = seen[0] || { kind: 'brief' }; const chats = seen.filter((x) => x.kind === 'chat'); const s = db.session[best.session]; const page = best.page || (best.kind === 'brief' ? seen.find((x) => x.page)?.page : ''); const rd = db.read[page];
-  const names = e.names.length ? e.names : e.also; const weak = !names[0] || names[0].length < 24; const say = weak && chats.find((x) => x.say)?.say; const asked = !names.length && chats.find((x) => x.asked)?.asked;
+  const names = e.names.length ? e.names : e.also; const small = SMALL.test(`${names.slice(0, 2).join(' ')} ${slugWords(e.url)}`); const weak = !names[0] || names[0].length < 24; const say = weak && chats.find((x) => x.say)?.say; const asked = !names.length && chats.find((x) => x.asked)?.asked;
   const origin = { team: 'senior', chat: 'live', page: 'page', site: 'page', calendar: 'plan', brief: originsOf(db, e.src)[0] || 'page' }[best.kind];
   const more = [e.gone && 'this page no longer opens', e.title && names.length && !names.slice(0, 2).includes(e.title) && `it opens “${e.title}”`, e.about && clip(e.about, 110), say && `Sir was saying just then: “${say}”`, asked && `people had just asked: “${clip(asked, 110)}”`].filter(Boolean).join('; ');
   const text = `${names.slice(0, 2).join(' / ') || e.title || 'Nothing was written next to it'}: ${e.url}${more ? ` (${more})` : ''}`;
   return {
     key: `l:${e.campaign || 'all'}:${e.id}`, type: 'link', link: e.url, origin: origin === 'page' && ['policy', 'help'].includes(db.page[page]?.kind || rd?.kind) ? 'policy' : origin, campaign: e.campaign, title: names[0] || e.title || slugWords(e.url) || e.key, text, from: best.kind, src: e.src,
-    hint: [...new Set([...names.slice(2), ...e.also, slugWords(e.url), ...chats.slice(0, 3).flatMap((x) => [db.session[x.session]?.title, x.say, x.asked]), ...seen.filter((x) => x.page).slice(0, 3).flatMap((x) => [db.read[x.page]?.title, slugWords(db.page[x.page]?.url || '')]), s?.title, db.campaign[e.campaign]?.name, 'link'])].filter(Boolean).join(' '),
-    opens: e.title, about: e.about, ...(e.gone ? { gone: true } : {}), ...(e.loose ? { loose: true } : {}), ...(best.session ? { session: best.session } : {}), ...(page ? { page } : {}), ...(best.at != null ? { at: best.at } : {}), by: best.kind === 'team' ? best.by : '', when: best.when || chats[0]?.when,
+    hint: [...new Set([...names.slice(2), ...e.also, slugWords(e.url), ...chats.slice(0, 3).flatMap((x) => [db.session[x.session]?.title, x.say, x.asked]), ...(small ? [] : seen.filter((x) => x.page).slice(0, 3).flatMap((x) => [db.read[x.page]?.title, slugWords(db.page[x.page]?.url || '')])), s?.title, db.campaign[e.campaign]?.name, 'link'])].filter(Boolean).join(' '),
+    opens: e.title, about: e.about, ...(small ? { small } : {}), ...(e.gone ? { gone: true } : {}), ...(e.loose ? { loose: true } : {}), ...(best.session ? { session: best.session } : {}), ...(page ? { page } : {}), ...(best.at != null ? { at: best.at } : {}), by: best.kind === 'team' ? best.by : '', when: best.when || chats[0]?.when,
     url: best.kind === 'chat' ? s?.replay_url : rd?.final_url || rd?.url, times: chats.reduce((n, x) => n + (x.n || 1), 0), places: new Set(chats.map((x) => x.session)).size, button: best.text || '',
   };
 }
