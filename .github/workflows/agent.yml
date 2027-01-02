@@ -1,7 +1,7 @@
 # The support desk's agent. The dashboard starts it with a locked job; the timer looks for new Zoom recordings
 # and changed pages. This repo and its logs are public, so nothing about campaigns or customers is ever printed.
 name: Support agent
-run-name: Support agent ${{ inputs.kind || 'watch' }} ${{ inputs.ref || 'by the clock' }}
+run-name: Support agent ${{ inputs.kind || 'watch' }} ${{ inputs.ref || (github.event_name == 'push' && 'after an update' || 'by the clock') }}
 
 on:
   workflow_dispatch:
@@ -20,7 +20,10 @@ on:
         required: false
         default: ''
   schedule:
-    - cron: '11,41 * * * *' # about every half hour; GitHub sometimes runs these late
+    - cron: '11,41 * * * *' # about every half hour; GitHub often runs these hours late, so the dashboard starts it too
+  push: # when the agent itself was improved, it goes to work with that right away
+    branches: [main]
+    paths: ['agent/**', 'core/captions.mjs', 'core/links.mjs', '.github/workflows/agent.yml']
 
 permissions:
   contents: write # saves the locked notes to the "data" branch
