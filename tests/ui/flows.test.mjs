@@ -17,13 +17,17 @@ const EMBED = fs.readFileSync(path.join(ROOT, 'embed.html'), 'utf8').replace(/<!
 const PAT = 'github_pat_testtesttesttesttest'; const CLAUDE = `sk-ant-oat01-${'x'.repeat(40)}`; const CODE = 'Mango Tree 2027 Delhi'; const ADMIN = 'only-arman-9';
 const EVENT = `<!doctype html><title>Sample Workshop</title><h1>Sample Workshop with Sir</h1><p>Live on <b>9th January</b> at 7:30 PM IST</p><div>Workshop pass price ₹499<br>Includes the replay for 7 days</div><p>Free bonus checklist for everyone who registers</p><a href="#form">Reserve my seat</a>`;
 const VTT = 'WEBVTT\n\n1\n00:00:05.000 --> 00:00:09.000\nSaurabh Bhatnagar: Welcome to the workshop everyone\n\n2\n00:40:00.000 --> 00:40:09.000\nSaurabh Bhatnagar: Jo aaj live attend kar rahe hain unko Studio 6 months free milega.\n\n3\n00:40:20.000 --> 00:40:29.000\nSaurabh Bhatnagar: Storage ka paisa aapko khud dena hoga.\n';
-const CHAT = '00:39:00\tSaurabh Bhatnagar:\tStudio access form https://sb.flexifunnels.com/studio-form\n00:41:00\tRavi 9876543210:\trecording kab milegi?\n';
+const CHAT = '00:39:00\tSaurabh Bhatnagar:\tStudio access form https://sb.flexifunnels.com/studio-form\n00:41:00\tRavi 9876543210:\trecording kab milegi?\n00:41:30\tRavi 9876543210:\tai tool ka link dijiye\n00:42:00\tSaurabh Bhatnagar:\thttps://sb.flexifunnels.com/magic-maker\n00:43:00\tRavi 9876543210:\tAI tool for reels https://tools.example.com/reels\n';
 
 let limit = false;
 const groq = async (b) => {
   if (limit) return { status: 429, body: JSON.stringify({ error: { message: 'Rate limit reached. Please try again in 12m0s.' } }) };
   const user = b.messages.at(-1).content; const notes = [...user.matchAll(/^\[(\d+)\] \(([^)]+)\) (.+)$/gm)].map((m) => ({ n: +m[1], from: m[2], t: m[3] }));
   const q = user.match(/Customer's message\n"""\n([\s\S]*?)\n"""/)[1]; const at = (re) => notes.find((n) => re.test(n.t))?.n;
+  if (/ai tool/i.test(q)) {
+    const right = user.match(/the right link is (\S+)\. Give/)?.[1]; if (right) return { found: 'yes', reply: [{ t: `Yeh raha AI tool: ${right}`, s: [at(/magic-maker/)] }], know: [], ask: '', links: [], look: '' };
+    return { found: 'no', reply: [], know: [`Note ${at(/magic-maker/)} provides a link but it’s unclear if that’s the tool`], ask: 'Which AI tool is it?', links: [at(/magic-maker/)], look: 'maker software' }; // the way a careful AI leaves support with nothing
+  }
   if (/certificate/i.test(q)) { const n = at(/certificate/i); return n ? { found: 'yes', reply: [{ t: 'Certificate sirf paid program mein milta hai.', s: [n] }], know: [], ask: '', look: '' } : { found: 'no', reply: [{ t: 'Hamari team yeh confirm karke aapko batayegi.', s: [] }], know: [], ask: 'Do attendees get a certificate?', look: 'certificate' }; }
   if (/studio/i.test(q)) return { found: 'yes', reply: [{ t: 'Haan ji, live attend karne walon ko Studio 6 mahine free milega.', s: [at(/6 months free/)] }, { t: 'Form yahan hai: https://sb.flexifunnels.com/studio-form', s: [at(/studio-form/)] }, { t: 'Yahan bhi dekhiye: https://evil.example/x', s: [1] }, { t: 'Saath mein 77 templates bhi.', s: [1] }], know: ['Said live only.'], ask: '', look: '' };
   return { found: 'partly', reply: [{ t: 'Workshop pass ₹499 ka hai.', s: [at(/999/) || at(/499/) || 1] }], know: [], ask: '', look: '' };
@@ -86,7 +90,7 @@ test('the desk from first setup to everyday use', { timeout: 600000 }, async (t)
     await isha.click('.agenda .ses [data-do=session]');
     await isha.setInputFiles('.sheet input[type=file]', [{ name: 'GMT2027_Recording.transcript.vtt', mimeType: 'text/vtt', buffer: Buffer.from(VTT) }, { name: 'GMT2027_Recordingnewchat.txt', mimeType: 'text/plain', buffer: Buffer.from(CHAT) }]);
     await isha.waitForSelector('.sheet .src:has-text("6 months free")', { timeout: 90000 });
-    await isha.click('[data-part=chat]'); assert.match(await isha.innerText('.sheet'), /studio-form/); assert.ok(!/Ravi|98765/.test(await isha.innerText('.sheet')), 'no attendee names or numbers');
+    await isha.click('[data-part=chat]'); assert.match(await isha.innerText('.sheet'), /Studio access form[\s\S]*studio-form[\s\S]*magic-maker[\s\S]*1 link from names the desk doesn’t know/); assert.ok(!/Ravi|98765/.test(await isha.innerText('.sheet')), 'no attendee names or numbers');
     await isha.click('[data-part=words]'); await isha.fill('#find', 'storage'); await isha.waitForSelector('text=1 passage'); await isha.keyboard.press('Escape');
     await nav(isha, 'campaigns'); await isha.click('.camp'); await isha.waitForSelector('text=Said live, not on the page'); await isha.waitForSelector('.only-live li:has-text("6 months free")');
     await isha.click('.only-live [data-do=words]'); await isha.waitForSelector('.sheet .src:has-text("6 months free")'); await isha.keyboard.press('Escape');
@@ -104,6 +108,21 @@ test('the desk from first setup to everyday use', { timeout: 600000 }, async (t)
     await isha.click('[data-do=not-right]'); await isha.fill('#fix [name=q]', 'studio kitne mahine free hai'); await isha.fill('#fix [name=a]', 'Studio 6 mahine free hai, storage alag se lene hote hain.'); await isha.click('.sheet .btn.go');
     await until(async () => Object.values(await records('answer')).some((a) => /storage alag/.test(a.a) && a.by === 'Isha'));
     await isha.click('[data-do=clear-ask]'); await isha.locator('#msg').pressSequentially('studio kitne mahine free hai?'); await isha.waitForSelector('.near button:has-text("storage alag")'); await isha.click('.near button'); await isha.waitForSelector('.ours :text("Already answered")');
+  });
+
+  await t.test('a link that was in the Zoom chat is given, also when the AI isn’t sure which one', async () => {
+    await nav(isha, 'ask'); const had = gh.asked.length; await isha.fill('#msg', 'can you give me THE AI tool link given in the workshop\nit was in the zoom webinar chat'); await isha.click('.their .btn.go'); await isha.waitForSelector('.links li');
+    assert.match(gh.asked[had].messages.at(-1).content, /\(link, posted in the chat of “[^”]+” on \d+ \w+ at 42:00\) [^\n]*https:\/\/sb\.flexifunnels\.com\/magic-maker \([^\n]*people had just asked: “ai tool ka link dijiye”/); assert.match(gh.asked[had].messages[0].content, /Only leave the link out when none could be it/);
+    const text = await isha.innerText('.ours'); assert.match(text, /It could be one of these links/); assert.match(text, /We’re checking this with our team and will reply to you here\./, 'there is always something to send'); assert.match(text, /Links it could be/); assert.ok(!/\bnote \d/i.test(text), 'no note numbers'); assert.match(text, /“[^”]+” of \d+ \w+ provides a link/);
+    const rows = await isha.locator('.ours .links li').allInnerTexts(); assert.match(rows[0], /magic-maker/); const reels = rows.findIndex((r) => /tools\.example\.com/.test(r)); assert.ok(reels > 0 && /The desk doesn’t know who posted it/.test(rows[reels])); assert.ok(!/know who posted/.test(rows[0]));
+    await isha.click('.ours .links li >> nth=0 >> text=Use this one'); await isha.waitForSelector('text=You chose this link'); assert.equal(await isha.innerText('.reply'), 'Here’s the link: https://sb.flexifunnels.com/magic-maker'); assert.equal(await isha.locator('.askup').count(), 0);
+    await isha.click('[data-do=copy-reply]'); assert.equal(await isha.evaluate(() => navigator.clipboard.readText()), 'Here’s the link: https://sb.flexifunnels.com/magic-maker');
+    await isha.click('[data-do=say][data-lang=hinglish]'); await isha.waitForSelector('.reply:has-text("Yeh raha AI tool")'); assert.match(await isha.innerText('.reply'), /magic-maker/, 'another language keeps the chosen link');
+    // next time it is answered at once
+    await isha.click('[data-do=worked]'); await isha.click('[data-do=keep-answer]'); await isha.waitForSelector('text=Saved as a ready answer'); await isha.click('[data-do=clear-ask]'); await isha.locator('#msg').pressSequentially('AI tool link in the workshop zoom chat?'); await isha.waitForSelector('.near button:has-text("magic-maker")');
+    // every link in one list, and a word finds it
+    await isha.fill('#msg', 'AI tool link please'); await isha.click('.their .btn.go'); await isha.waitForSelector('[data-do=all-links]'); await isha.click('[data-do=all-links]'); await isha.waitForSelector('.sheet .links li'); const every = await isha.locator('.sheet .links li').count(); assert.ok(every >= 4, `${every} links`);
+    await isha.fill('#find-link', 'studio acc'); await isha.waitForFunction(() => document.querySelectorAll('.sheet .links li').length === 1); assert.match(await isha.innerText('.sheet .links'), /studio-form/); await isha.keyboard.press('Escape'); await isha.click('[data-do=clear-ask]');
   });
 
   const priya = await person({ width: 390, height: 844 });
@@ -130,7 +149,7 @@ test('the desk from first setup to everyday use', { timeout: 600000 }, async (t)
     await until(async () => Object.values(await records('update')).some((u) => u.kind === 'team' && /999/.test(u.text)));
     await nav(isha, 'ask'); await isha.fill('#msg', 'workshop pass kitne ka hai'); await isha.click('.their .btn.go'); await until(() => /999/.test(gh.asked.at(-1).messages.at(-1).content)); assert.match(gh.asked.at(-1).messages.at(-1).content, /confirmed by Isha.*₹999/);
     // the screen says that the AI has it, and counts the replies that used it
-    await nav(isha, 'updates'); await isha.waitForSelector('.feed li:has-text("then ₹999") .use:has-text("in 1 reply so far")'); assert.match(await isha.innerText('.feed li:has-text("Went through")'), /: 2 things support should know and 1 link from the chat\.[\s\S]*6 months free[\s\S]*The AI uses this, in 1 reply so far/);
+    await nav(isha, 'updates'); await isha.waitForSelector('.feed li:has-text("then ₹999") .use:has-text("in 1 reply so far")'); assert.match(await isha.innerText('.feed li:has-text("Went through")'), /: 2 things support should know and 2 links from the chat\.[\s\S]*6 months free[\s\S]*The AI uses this, in 3 replies so far/);
     assert.match(await isha.innerText('.stock'), /2 points from 1 session/);
   });
   await t.test('news reaches the AI from every device, even when the question doesn’t mention it', async () => {

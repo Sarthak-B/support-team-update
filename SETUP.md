@@ -87,6 +87,7 @@ Open Admin and press **Check them all**. Each connection answers with a tick, or
 | A session is missing | Only webinars longer than 20 minutes are read. For a Zoom meeting, add its name under "Also take meetings called" in Admin. |
 | Captions look like nonsense | Zoom's captions are English by default. With Groq connected, the agent listens to the recording instead. |
 | "Waiting to be listened to" | Groq's free plan allows one hour of sound at a time and 4 hours a day. The agent goes on by itself. |
-| The team posts links in chat but they don't show | Add the name they use in Zoom under "Names the team uses in Zoom chat" in Admin. |
+| A link from the chat is marked "The desk doesn't know who posted it" | Someone posted it whose name isn't known as team. Add the name they use in Zoom under "Names the team uses in Zoom chat" in Admin. |
+| A link isn't found at all | Ask, **See every link** lists all of them. If it was given in a Zoom meeting, add the meeting's name under "Also take meetings called" in Admin, or drop its chat file into the session in the Calendar. |
 | "Claude's plan is at its limit" | Groq takes over by itself. It goes back to Claude later. |
 | Someone left the team | Admin, GitHub: save a new key and passcode together, then delete the old key on GitHub. |

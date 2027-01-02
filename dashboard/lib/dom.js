@@ -19,7 +19,7 @@ export const when = (ok, make) => (ok ? make() : '');
 export const href = (u) => (/^(https?:|mailto:|tel:)/i.test(String(u || '').trim()) ? String(u).trim() : '#');
 // Plain text with its links made tappable
 export function linkify(text) {
-  return raw(String(text ?? '').split(/(https?:\/\/[^\s<>"')\]]+)/g).map((p, i) => (i % 2 ? `<a href="${esc(href(p))}" target="_blank" rel="noopener noreferrer">${esc(p.replace(/^https?:\/\/(www\.)?/, '').slice(0, 60))}</a>` : esc(p))).join('').replace(/\n/g, '<br>'));
+  return raw(String(text ?? '').split(/(https?:\/\/[^\s<>"')\]]*[^\s<>"')\].,;:!?।])/g).map((p, i) => (i % 2 ? `<a href="${esc(href(p))}" target="_blank" rel="noopener noreferrer">${esc(p.replace(/^https?:\/\/(www\.)?/, '').slice(0, 60))}</a>` : esc(p))).join('').replace(/\n/g, '<br>'));
 }
 
 // ---------------------------------------------------------------- re-draw without losing focus, scroll or typed text

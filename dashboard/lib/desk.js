@@ -3,6 +3,7 @@ import { Repo } from './github.js';
 import { b64u, unb64u, importDataKey, lockWithPasscode, newDataKey, newId, seal, unlockWithPasscode, unseal } from '../../core/crypto.mjs';
 import { emptyDb, filePath, fromPath, label, notesOf, rows, when, campaignState } from '../../core/records.mjs';
 import { Finder } from '../../core/search.mjs';
+import { CHAT } from '../../core/captions.mjs';
 
 export const OWNER = 'Sarthak-B';
 export const REPO = 'support-team-update';
@@ -226,8 +227,10 @@ export async function nudgeWatch() {
   if (!desk.bundle?.zoom || [...desk.jobs.values()].some((j) => j.kind === 'watch' && Date.now() - when(j.started_at) < 50 * 60000)) return;
   try {
     desk.runs = await desk.repo.runs(25);
-    const last = Math.max(0, ...desk.runs.filter((r) => /watch/.test(r.title) || r.event === 'schedule').map((r) => when(r.at)));
-    if (Date.now() - last > 50 * 60000) await sendJob('watch', {}, 'Checking Zoom and pages');
+    const watches = desk.runs.filter((r) => /watch/.test(r.title) || r.event === 'schedule'); const last = Math.max(0, ...watches.map((r) => when(r.at)));
+    // chats the agent read in an older way, without their links, are read again right away
+    const behind = (desk.db.job.watch?.result?.chats || 0) < CHAT && rows(desk.db, 'script').some((k) => !(k.chat?.v >= CHAT) && desk.db.session[k.id]?.zoom?.uuid) && !watches.some((r) => r.status !== 'completed');
+    if (behind || Date.now() - last > 50 * 60000) await sendJob('watch', {}, behind ? 'Reading the webinar chats again, for every link in them' : 'Checking Zoom and pages');
   } catch { /* next time */ }
 }
 

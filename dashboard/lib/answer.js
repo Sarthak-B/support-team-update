@@ -6,7 +6,9 @@ import { ASK_SHAPE } from '../../core/prompts.mjs';
 import { noteLine, rows, showDate, showTime, sourcesOf } from '../../core/records.mjs';
 import { clip, detectLang, squash } from '../../core/text.mjs';
 import { redact } from '../../core/captions.mjs';
-import { backed, strangeLinks } from '../../core/check.mjs';
+import { linkOf, replyLinks, settle } from '../../core/reply.mjs';
+import { bareLink } from '../../core/links.mjs';
+import { wantsLink } from '../../core/search.mjs';
 
 const list = (x) => (Array.isArray(x) ? x : []);
 const now = () => `${showDate(Date.now(), { year: true })}, ${showTime(Date.now())} IST`;
@@ -17,42 +19,41 @@ export function suggestions(message, campaign) {
   return f.ready(message, { campaign, lean });
 }
 
-// Cleans up what the AI returned and checks it against the notes it was given
-export function settle(r, notes, message) {
-  const text = notes.map((n) => `${n.title} ${n.text} ${n.quote || ''} ${n.url || ''}`).join('\n');
-  const reply = []; const know = list(r.know).map(squash).filter(Boolean).slice(0, 4); let dropped = false;
-  for (const x of list(r.reply)) {
-    const t = squash(typeof x === 'string' ? x : x?.t).replace(/\*\*?|__|^[-•]\s*/g, '').replace(/\s*—\s*/g, ', ');
-    if (!t) continue;
-    const s = [...new Set(list(x?.s).map(Number).filter((n) => notes[n - 1]))];
-    if (strangeLinks(t, text).length) { dropped = true; continue; } // a link nobody gave us never goes out
-    reply.push({ t, s, ...(backed(t, `${text}\n${message}`) ? {} : { odd: true }) });
-  }
-  if (dropped) know.unshift('A line was left out because it had a link that isn’t in the notes.');
-  if (reply.some((x) => x.odd)) know.unshift('Check the marked number. It isn’t in the notes.');
-  const found = ['yes', 'partly', 'no'].includes(r.found) ? r.found : 'partly';
-  return { found: found === 'yes' && (dropped || reply.some((x) => x.odd)) ? 'partly' : found, reply, know, ask: squash(r.ask), look: squash(r.look) };
-}
-
 // An update may have come in a moment ago. Look first, but don't keep support waiting for it.
 const freshen = () => (Date.now() - desk.lastSync < 1500 ? null : Promise.race([sync(), new Promise((r) => setTimeout(r, 1500))]).catch(() => {}));
 
-export async function answer({ message, campaign = '', lang = '', extra = '', only = null, onStep = () => {}, signal }) {
+// only: the notes of the reply that is on screen, when it is wanted in another language. was: that reply.
+export async function answer({ message, campaign = '', lang = '', extra = '', only = null, was = null, onStep = () => {}, signal }) {
   const started = Date.now(); const safe = redact(clip(message, 2200)); const say = lang || detectLang(message);
   if (!only) await freshen();
-  const { finder: f, lean } = finder();
-  let notes = only || f.pick(safe, { campaign, lean });
+  const { finder: f, lean } = finder(); const opts = { campaign, lean };
+  let notes = only || f.pick(safe, opts);
   onStep({ notes: notes.length, all: f.notes.length });
   const ask = (ns, more) => groqJson({
-    key: desk.bundle.groq, models: desk.bundle.models || undefined, signal, maxOut: 1000, temperature: 0.35, system: askSystem(say),
+    key: desk.bundle.groq, models: desk.bundle.models || undefined, signal, maxOut: 1000, temperature: 0.35, system: askSystem(say, { links: ns.some((n) => n.type === 'link') }),
     prompt: askPrompt({ message: safe, notes: ns.map((n, i) => noteLine(n, i + 1, desk.db)).join('\n'), now: now(), extra: more }),
   });
-  let res = await ask(notes, extra); let out = settle(res.data, notes, safe);
-  if (out.found === 'no' && out.look && !only) { // it asked to look again with other words
-    const more = f.pick(`${safe} ${out.look}`, { campaign, lean }); const have = new Set(notes.map((n) => n.key));
-    if (more.some((n) => !have.has(n.key))) { onStep({ again: true }); notes = more; res = await ask(notes, extra); out = settle(res.data, notes, safe); }
+  const check = (r, ns) => settle(r.data, ns, safe, { lang: say, db: desk.db });
+  let res = await ask(notes, extra); let out = check(res, notes);
+  if (!only && out.found !== 'yes' && (out.look || out.found === 'no')) { // not all of it was there: look again with other words, and leave out what was no use
+    const good = new Set([...out.reply.flatMap((x) => x.s), ...out.links].map((n) => notes[n - 1]).filter(Boolean)); const had = new Set(notes.map((n) => n.key));
+    const more = f.pick(`${out.look} ${safe}`, { ...opts, keep: [...good].slice(0, 7), skip: new Set(notes.filter((n) => !good.has(n) && !n.news).map((n) => n.key)), everywhere: true });
+    if (more.filter((n) => !had.has(n.key)).length >= (out.found === 'no' ? 1 : 2)) {
+      onStep({ again: true });
+      try { const second = await ask(more, extra); const next = check(second, more); const worth = { no: 0, partly: 1, yes: 2 }; if (worth[next.found] >= worth[out.found]) { res = second; out = next; notes = more; } } catch (e) { if (e.kind === 'stopped') throw e; } // the first reply still stands
+    }
   }
-  return { ...out, lang: say, notes: Object.fromEntries(notes.map((n, i) => [i + 1, n])), engine: 'Groq', model: res.model, left: res.left, ms: Date.now() - started, message, campaign };
+  // the other links they may mean, so that one tap is enough when it is another one
+  const seen = new Set(replyLinks(out.reply)); const links = []; const linky = wantsLink(safe); const most = out.found === 'yes' ? 2 : linky && !seen.size ? 6 : 3; const q = `${safe} ${out.look}`;
+  const offer = (n) => { const k = bareLink(linkOf(n)); if (!k || seen.has(k) || links.length >= most) return; seen.add(k); let i = notes.findIndex((x) => x.key === n.key); if (i < 0) { notes = [...notes, n]; i = notes.length - 1; } links.push(i + 1); };
+  out.links.forEach((i) => offer(notes[i - 1]));
+  if (was) list(was.links).forEach((i) => was.notes[i] && offer(was.notes[i]));
+  else if (linky && out.found !== 'yes') {
+    for (const everywhere of [false, true]) f.links(q, { ...opts, max: 12, everywhere, least: 0.45 }).forEach(offer);
+    if (!replyLinks(out.reply).size) f.links(q, { ...opts, max: 12 }).forEach((n) => links.length < 4 && offer(n)); // nothing came close: the newest ones
+  }
+  links.sort((a, b) => !!notes[a - 1].loose - !!notes[b - 1].loose); // what someone we don't know posted comes last
+  return { ...out, links, lang: say, notes: Object.fromEntries(notes.map((n, i) => [i + 1, { ...n, hint: undefined }])), engine: 'Groq', model: res.model, left: res.left, ms: Date.now() - started, message, campaign };
 }
 export { ASK_SHAPE };
 

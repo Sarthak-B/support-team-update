@@ -1,6 +1,6 @@
 // Reads the files people drop on the desk, right in the browser: captions, chats, plans and lists of past questions.
 import { unzipSync, strFromU8 } from 'fflate';
-import { parseVtt, parseChat, parsePlainTranscript, passages, splitChat, redact } from '../../core/captions.mjs';
+import { parseVtt, parseChat, parsePlainTranscript, passages, redact, speakersIn, splitChat, teamIn } from '../../core/captions.mjs';
 import { squash } from '../../core/text.mjs';
 
 const text = (file) => file.text();
@@ -76,8 +76,8 @@ async function open(file) {
   throw new Error(`${file.name} isn’t a kind of file the desk can read.`);
 }
 
-// Captions and chat for a session: sorts out by itself which file is which
-export async function readSession(files, team) {
+// Captions and chat for a session: sorts out by itself which file is which. known: teammates seen in other chats.
+export async function readSession(files, team, known = []) {
   const cues = []; let chat = []; const names = [];
   for (const f of files) {
     const t = (await open(f)).text;
@@ -88,7 +88,7 @@ export async function readSession(files, team) {
   }
   if (!cues.length && !chat.length) throw new Error('There were no captions or chat messages in these files.');
   cues.sort((a, b) => a.t0 - b.t0);
-  return { passages: passages(cues), ...splitChat(chat, team), source: cues.length ? 'uploaded captions' : '', kinds: [...new Set(names)] };
+  return { passages: passages(cues), ...splitChat(chat, team, teamIn(chat, team, [...speakersIn(cues), ...known])), source: cues.length ? 'uploaded captions' : '', kinds: [...new Set(names)] };
 }
 
 export async function readPlan(files) {

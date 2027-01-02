@@ -5,7 +5,9 @@ import { uses } from '../lib/answer.js';
 import { readSession } from '../lib/files.js';
 import { KINDS, byStart, dayKey, minutesHeard, sessionEnd, sessionState, showDate, showTime, when } from '../../core/records.mjs';
 import { clock, clip, squash, toLatin } from '../../core/text.mjs';
-import { campaignName, campaignOptions, copyBtn, dayTime, empty, inUse, list, notSaved, openLink, pick, plural, progressFor, settings, sheet, until } from './parts.js';
+import { linksOf } from '../../core/captions.mjs';
+import { ownSite } from '../../core/links.mjs';
+import { campaignName, campaignOptions, copyBtn, dayTime, empty, inUse, linkRow, list, notSaved, openLink, pick, plural, progressFor, settings, sheet, until } from './parts.js';
 
 const C = { month: null, find: '', part: 'said' };
 const HUES = ['#4ade80', '#93b7ff', '#ffbb3d', '#d0abff', '#5fd8d0', '#ff9d8c', '#c8dd5c'];
@@ -57,8 +59,10 @@ function words(s, script) {
   return h`<input type="text" id="find" placeholder="Find a word in what was said" value="${C.find}" data-input="find-words" style="margin:14px 0"><p class="soft small">${plural(ps.length, 'passage')}, ${script?.source === 'recording' ? 'written down from the recording itself' : 'from Zoom’s captions'}</p>${ps.slice(0, 120).map((p) => h`<p style="padding:9px 0;border-top:1px solid var(--line)"><span class="num soft small">${clock(p.t0)}</span><br>${p.text}</p>`)}`;
 }
 function chat(script, heard) {
-  const host = list(script?.host); const links = list(heard?.links).length ? heard.links : host.flatMap((m) => list(m.links).map((url) => ({ t: m.t, url, what: clip(m.text.replace(url, ''), 140) })));
-  return h`${show(links.length, () => h`<div class="part" style="border:0"><h3>Links posted in the chat</h3><ul class="rows">${links.map((l) => h`<li class="line" style="padding:10px 0"><div style="flex:1;min-width:200px">${openLink(l.url)}<p class="soft small">${l.what || ''} <span class="num">${clock(l.t)}</span></p></div>${copyBtn(l.url, 'Copy', 'Link copied')}</li>`)}</ul></div>`)}
+  const host = list(script?.host).filter((m) => !m.private); const all = linksOf(script); const sure = (l) => l.by === 'team' || ownSite(l.url); const from = (l) => [script?.chat?.clock ? '' : `At ${clock(l.t)}`, l.n > 1 ? `${l.n} times` : ''].filter(Boolean).join(', ');
+  const rows = (ls) => h`<ul class="links">${ls.map((l) => linkRow({ origin: 'live', title: l.label || l.title, link: l.url, opens: l.title, gone: l.gone }, from(l) && h`<span class="soft small num">${from(l)}</span>`))}</ul>`; const ours = all.filter(sure); const others = all.filter((l) => !sure(l));
+  return h`${show(ours.length, () => h`<div class="part" style="border:0"><h3>Links posted in the chat</h3>${rows(ours)}</div>`)}
+    ${show(others.length, () => h`<details class="q" data-key="chat-others"><summary>${plural(others.length, 'link')} from names the desk doesn’t know${icon('down')}</summary><div><p class="soft small" style="margin-bottom:6px">They may be attendees’ own links, so they never go into a reply by themselves. If a teammate posted them, add that name in Admin.</p>${rows(others)}</div></details>`)}
     ${show(list(heard?.asked).length, () => h`<div class="part"><h3>What people asked during the session</h3><ul class="rows">${heard.asked.map((a) => h`<li style="padding:10px 0"><b>${a.q}</b> ${show(a.n > 1, () => h`<span class="pill">${a.n} people</span>`)}${show(a.example && a.example !== a.q, () => h`<p class="soft small">“${a.example}”</p>`)}</li>`)}</ul></div>`)}
     ${show(host.length, () => h`<div class="part"><h3>Everything the team posted</h3>${host.slice(0, 200).map((m) => h`<p style="padding:7px 0;border-top:1px solid var(--line)"><span class="num soft small">${clock(m.t)}</span><br>${linkify(m.text)}</p>`)}</div>`)}`;
 }
@@ -113,9 +117,10 @@ export const actions = {
   async captions(app, el, files) {
     const id = el.dataset.id; const got = files || [...el.files]; if (!got.length) return;
     try {
-      toast('Reading the files'); const s = await readSession(got, settings().team_names);
+      toast('Reading the files'); const s = await readSession(got, settings().team_names, pick('script').flatMap((k) => list(k.chat?.names)));
       const old = desk.db.script[id];
-      const script = { id, source: s.source || old?.source || '', passages: s.passages.length ? s.passages : old?.passages || [], host: s.host.length || s.asked.length ? s.host : old?.host || [], asked: s.host.length || s.asked.length ? s.asked : old?.asked || [], by: desk.me?.name };
+      const chat = s.chat.messages ? s : { host: old?.host || [], asked: old?.asked || [], links: linksOf(old), chat: old?.chat };
+      const script = { id, source: s.source || old?.source || '', passages: s.passages.length ? s.passages : old?.passages || [], host: chat.host, asked: chat.asked, links: chat.links, ...(chat.chat ? { chat: chat.chat } : {}), by: desk.me?.name };
       await save('script', id, script);
       await change('session', id, (x) => ({ ...x, touched: true, no_captions: false, has: { captions: !!script.passages.length, chat: !!(script.host.length || script.asked.length) } }));
       toast(`${s.kinds.join(' and ').replace(/^./, (c) => c.toUpperCase())} added`); await sendJob('session', { id, campaign: desk.db.session[id]?.campaign || '' }, `Going through “${clip(desk.db.session[id]?.title, 50)}”`);

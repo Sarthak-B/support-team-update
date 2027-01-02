@@ -1,6 +1,6 @@
 // Brings the closed captions and the chat of every new webinar recording from Zoom's cloud.
 // Uses Zoom's own API with a Server-to-Server OAuth app, so no browser and no saved login that can expire.
-import { parseVtt, parseChat, splitChat, passages } from '../core/captions.mjs';
+import { parseVtt, parseChat, passages } from '../core/captions.mjs';
 import { when, DAY } from '../core/records.mjs';
 
 export const SCOPES = ['cloud_recording:read:list_user_recordings:admin', 'cloud_recording:read:list_recording_files:admin', 'user:read:list_users:admin'];
@@ -102,7 +102,8 @@ async function download(url, token) {
 }
 
 // A recording that was paused comes in parts, each starting at 0:00. They are put back on one clock.
-export async function fetchScript(m, token, team) {
+// The chat comes back message by message; it is split into what the team posted and what people asked before anything is kept.
+export async function fetchScript(m, token) {
   const files = m.recording_files || [];
   const t0 = Math.min(...files.map((f) => when(f.recording_start)).filter(Boolean), when(m.start_time) || Infinity);
   const offset = (f) => Math.max(0, ((when(f.recording_start) || t0) - t0) / 1000);
@@ -118,6 +119,6 @@ export async function fetchScript(m, token, team) {
   const spoken = has(m, 'TRANSCRIPT') ? await read('TRANSCRIPT', parseVtt) : [];
   const cc = has(m, 'CC') && size(spoken) < 2000 ? await read('CC', parseVtt) : [];
   const cues = (size(cc) > size(spoken) ? cc : spoken).sort((a, b) => a.t0 - b.t0);
-  const { host, asked } = splitChat(has(m, 'CHAT') ? (await read('CHAT', parseChat)).sort((a, b) => a.t - b.t) : [], team);
-  return { cues, passages: passages(cues), host, asked, source: cues.length ? (cues === cc || size(cc) > size(spoken) ? 'closed captions' : 'transcript') : '' };
+  const chat = has(m, 'CHAT') ? (await read('CHAT', parseChat)).sort((a, b) => a.t - b.t) : [];
+  return { cues, chat, passages: passages(cues), source: cues.length ? (cues === cc || size(cc) > size(spoken) ? 'closed captions' : 'transcript') : '' };
 }

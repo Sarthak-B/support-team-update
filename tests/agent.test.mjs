@@ -8,6 +8,7 @@ import { wanted, captionsPending } from '../agent/zoom.mjs';
 import { outdated, voiceprint, sameVoice, pageChanges } from '../agent/jobs.mjs';
 import { emptyDb } from '../core/records.mjs';
 import { csvRows, checkUrl } from '../agent/page.mjs';
+import { headOf, isPublic } from '../agent/links.mjs';
 
 const PAGE = (price) => `<!doctype html><title>Sample Workshop</title><style>.pop{display:none}.bar{position:fixed;top:0}</style>
 <div class="bar">Hurry up, register today</div><h1>Sample Workshop with Sir</h1><p>Live on <b>9th January</b> at 7:30 PM IST</p>
@@ -104,10 +105,10 @@ test('Zoom recordings arrive by themselves: captions, chat links, and what isn�
   assert.ok(s.s1.has.captions && s.s1.has.chat && s.s1.status === 'done');
   const h = (await w.all('heard')).s1;
   assert.equal(h.points[0].t, 2400); assert.match(h.points[0].text, /6 months free/);
-  assert.equal(h.links[0].url, 'https://sb.flexifunnels.com/bonus-kit');
   assert.equal(h.asked[0].n, 4);
   const script = (await w.all('script')).s1;
   assert.ok(!JSON.stringify(script).match(/98765|Person \d/), 'no attendee names or numbers are kept');
+  assert.deepEqual([script.links[0].url, script.links[0].label, script.links[0].by, script.chat.v], ['https://sb.flexifunnels.com/bonus-kit', 'Bonus kit yahan hai', 'team', 2]);
   const brief = (await w.all('brief')).c1;
   assert.match(brief.live_only[0].claim, /6 months free/); assert.ok(brief.live_only[0].src[0].startsWith('h:s1:'));
   const job = (await w.all('job')).watch;
@@ -120,6 +121,50 @@ test('Zoom recordings arrive by themselves: captions, chat links, and what isn�
   await w.run('watch', {}, { ...env, ZOOM_CLIENT_SECRET: 'nope' });
   const bad = (await w.all('job')).watch.result.zoom_problem;
   assert.match(bad.hint, /Client Secret is wrong/);
+});
+
+test('what a link opens is read from the top of its page, and never from inside a private network', () => {
+  assert.deepEqual(headOf('<title>Ad Writer &amp; More &#8211; Free</title><meta property="og:description" content="Write ads in a minute, it&#39;s free">'), { title: 'Ad Writer & More – Free', about: 'Write ads in a minute, it\'s free' });
+  assert.deepEqual(headOf('<title>Home</title><h1>Build your <br>AI agent</h1>').title, 'Build your AI agent', 'a title that says nothing is passed over'); assert.equal(headOf('<title>Just a moment...</title>').title, ''); assert.equal(headOf('<title>Sign in - Accounts</title>').title, '');
+  for (const a of ['10.0.0.4', '127.0.0.1', '169.254.169.254', '172.20.1.1', '192.168.1.1', '100.64.0.1', '::1', 'fd00::1', 'fe80::1', '::ffff:10.0.0.1']) assert.ok(!isPublic([{ address: '8.8.8.8' }, { address: a }]), a); assert.ok(isPublic([{ address: '104.18.32.7' }, { address: '2606:4700::6812' }])); assert.ok(!isPublic([]));
+});
+test('chats read before the desk kept every link are read again, once, and each link is opened to learn what it is', { timeout: 120000 }, async (t) => {
+  const w = await world(); const seen = []; const opened = [];
+  const web = await serve((q, r) => {
+    opened.push(q.url); r.setHeader('content-type', 'text/html; charset=utf-8'); if (q.url === '/go') { r.statusCode = 302; r.setHeader('location', '/ad-writer?ref=zoom'); return r.end(); } if (q.url === '/gone') { r.statusCode = 404; return r.end('<title>Not found</title>'); }
+    if (q.url === '/sheet.pdf') { r.setHeader('content-type', 'application/pdf'); r.setHeader('content-disposition', 'inline; filename="Price sheet.pdf"'); return r.end('%PDF'); } if (q.url === '/trap') { r.statusCode = 302; r.setHeader('location', 'http://169.254.169.254/latest'); return r.end(); }
+    return r.end(q.url.startsWith('/ad-writer') ? '<title>AI Ad Writer</title><meta name="description" content="Write an ad in a minute &amp; post it">' : '<title>Ravi&#39;s shop</title>');
+  });
+  const ago = (d) => new Date(Date.now() - d * 86400000).toISOString().slice(0, 19) + 'Z'; const tok = (q) => q.headers.authorization === 'Bearer tok';
+  const chats = { one: `00:10:00\tMeera Shah:\thttps://sb.flexifunnels.com/form-a\n00:11:00\tMeera Shah:\thttps://sb.flexifunnels.com/form-b\n00:12:00\tMeera Shah:\thttps://sb.flexifunnels.com/form-c\n00:13:00\tSaurabh Bhatnagar:\t${web.url}/trap\n`,
+    two: `00:20:00\tMeera Shah:\tYeh raha aaj ka tool\n00:20:05\tMeera Shah:\t${web.url}/go\n00:21:00\tRavi K:\tmy page ${web.url}/ravi\n00:22:00\tSaurabh Bhatnagar:\t${web.url}/sheet.pdf\n00:23:00\tSaurabh Bhatnagar:\tOld form ${web.url}/gone\n` };
+  const z = await serve((q, r) => {
+    seen.push(q.url); const send = (o) => { r.setHeader('content-type', 'application/json'); r.end(JSON.stringify(o)); }; if (q.url.startsWith('/oauth')) return send({ access_token: 'tok' }); if (!tok(q)) { r.statusCode = 401; return r.end('{}'); }
+    if (q.url.startsWith('/v2/users?')) return send({ users: [{ email: 'host@example.com' }] });
+    const rec = (k, d) => ({ uuid: `${k}==`, id: 1, topic: `Class ${k}`, type: 5, start_time: ago(d), duration: 90, recording_files: [{ file_type: 'TRANSCRIPT', download_url: `${z.url}/dl/vtt`, recording_start: ago(d) }, { file_type: 'CHAT', download_url: `${z.url}/dl/${k}`, recording_start: ago(d) }] });
+    if (q.url.startsWith('/v2/users/host')) return send({ meetings: [rec('one', 3), rec('two', 21)] }); if (q.url === '/dl/vtt') return r.end(VTT); if (chats[q.url.slice(4)]) return r.end(chats[q.url.slice(4)]); r.statusCode = 404; return r.end('{}');
+  });
+  t.after(() => { z.close(); web.close(); });
+  for (const [k, d] of [['one', 3], ['two', 21], ['lost', 12]]) {
+    await w.put('session', k, { id: k, campaign: '', title: `Class ${k}`, start: ago(d), minutes: 90, status: 'done', zoom: { uuid: `${k}==` }, has: { captions: true, chat: true } });
+    await w.put('script', k, { id: k, source: 'recording', passages: [{ id: 0, t0: 1190, t1: 1210, rec: true, text: 'the words the agent heard itself' }], host: k === 'lost' ? [{ t: 5, text: 'Form https://sb.flexifunnels.com/lost-form', links: ['https://sb.flexifunnels.com/lost-form'] }] : [], asked: [] });
+    await w.put('heard', k, { id: k, made_at: ago(1), ai: 'Claude', about: [], points: [{ t: 9, k: 'offer', text: 'Kept.', said: '', sure: true }], asked: [] });
+  }
+  const then = ago(20); await w.put('update', 'line', { id: 'line', kind: 'agent', campaign: '', session: 'two', text: 'Went through “Class two”: 1 thing support should know.', at: then, by: 'Agent' });
+  const env = { ...CLAUDE, ZOOM_ACCOUNT_ID: 'acc', ZOOM_CLIENT_ID: 'id', ZOOM_CLIENT_SECRET: 'secret', ZOOM_AUTH_URL: `${z.url}/oauth`, ZOOM_API_URL: `${z.url}/v2` };
+  const a = await w.run('watch', {}, env); assert.equal(a.code, 0, a.log); const k = await w.all('script');
+  assert.ok(seen.some((u) => u.includes('recordings') && u.match(/from=([\d-]+)/)[1] <= ago(21).slice(0, 10)), 'Zoom is asked far enough back');
+  assert.ok(Object.values(k).every((x) => x.chat.v === 2)); assert.ok(Object.values(k).every((x) => x.passages[0].text === 'the words the agent heard itself' && x.source === 'recording'), 'only what came from the chat is renewed');
+  const two = Object.fromEntries(k.two.links.map((l) => [l.url.split('/').pop(), l]));
+  assert.deepEqual([two.go.by, two.go.label, two.go.title, two.go.about], ['team', 'Yeh raha aaj ka tool', 'AI Ad Writer', 'Write an ad in a minute & post it'], 'Meera is known from the other chat'); assert.match(two.go.leads, /\/ad-writer/);
+  assert.equal(two['sheet.pdf'].title, 'Price sheet.pdf'); assert.ok(two.gone.gone); assert.deepEqual([two.ravi.by, two.ravi.title], ['chat', 'Ravi’s shop'.replace('’', "'")]);
+  assert.ok(!k.one.links.find((l) => /trap/.test(l.url)).title, 'a link that leads to a private address isn’t followed'); assert.equal(k.lost.links[0].label, 'Form', 'Zoom no longer has this one, so what was kept is used');
+  assert.ok(!/Ravi K|Meera/.test(JSON.stringify(Object.values(k).map(({ chat, ...x }) => x)).replace(/Ravi's shop/g, '')), 'no names next to what was said');
+  const told = Object.values(await w.all('update')); assert.match(told.find((u) => u.id === 'line').text, /1 thing support should know and 3 links from the chat/); assert.equal(told.find((u) => u.id === 'line').at, then, 'an old line is renewed without becoming news');
+  const news = told.filter((u) => /past webinars again/.test(u.text)); assert.equal(news.length, 1); assert.match(news[0].text, /chat of 2 past webinars again and kept every link: 7 links the team posted/);
+  assert.equal((await w.all('heard')).two.points[0].text, 'Kept.'); assert.match(a.log, /::notice title=Chats::2 read again, 0 new, 9 links, 8 from the team, \d of \d+ opened/); assert.ok(!/form-a|ad-writer|Ad Writer|Meera|Ravi|Class|lost/.test(a.log), 'only numbers in the public log');
+  const before = [seen.filter((u) => u.startsWith('/dl')).length, opened.length]; const b = await w.run('watch', {}, env); assert.equal(b.code, 0, b.log); assert.deepEqual([seen.filter((u) => u.startsWith('/dl')).length, opened.length], before, 'once is enough'); assert.ok(!/::notice/.test(b.log));
+  assert.equal((await w.all('job')).watch.result.chats, 2);
 });
 
 test('uploaded captions, past queries, deep answers and the connection check', { timeout: 120000 }, async () => {

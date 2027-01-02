@@ -1,7 +1,9 @@
 // Pieces several screens share.
 import { h, icon, raw, when as show, href, linkify } from '../lib/dom.js';
 import { desk, jobFor, PHASES } from '../lib/desk.js';
-import { ORIGIN, dayKey, rows, when, showDate, showTime, sessionState, campaignState, resolve, byStart } from '../../core/records.mjs';
+import { ORIGIN, dayKey, rows, when, showDate, showTime, sessionState, campaignState, resolve, byStart, linkPlace } from '../../core/records.mjs';
+import { linkOf } from '../../core/reply.mjs';
+import { slugWords } from '../../core/links.mjs';
 import { clock, clip } from '../../core/text.mjs';
 
 export const list = (x) => (Array.isArray(x) ? x : []);
@@ -55,6 +57,13 @@ export function sourceOfNote(n) {
   const name = n.session ? db.session[n.session]?.title : n.page ? db.read[n.page]?.title : n.by || campaignName(n.campaign) || (n.type === 'calendar' ? 'Calendar' : '');
   const first = list(n.src).map((c) => resolve(db, c)).find(Boolean);
   return { origin: n.origin, text: n.type === 'ready' || n.type === 'answer' ? n.text : n.text, quote: n.quote || (first && first.text !== n.text ? first.text : ''), at: n.at ?? first?.at, name: name || first?.name, url: n.url || first?.url, when: n.when, session: n.session || first?.session };
+}
+// One link: what it is, where it goes, what it opens and where it was given
+export function linkRow(n, mark = '', act = '') {
+  const url = linkOf(n); const name = n.type === 'link' ? clip(n.title, 90) : clip(String(n.title || '').split(' / ')[0], 90); const place = n.type === 'link' ? linkPlace(n, desk.db, true) : '';
+  return h`<li class="o-${n.origin}"><div><b>${name || slugWords(url)}</b> ${mark}<a class="to" href="${href(url)}" target="_blank" rel="noopener noreferrer">${clip(String(url).replace(/^https?:\/\/(www\.)?/, ''), 64)}</a>
+    <p class="soft small">${show(n.opens && n.opens !== n.title, () => h`It opens “${clip(n.opens, 90)}”. `)}${place ? `${place[0].toUpperCase()}${place.slice(1)}.` : ''}</p>${show(n.gone, () => h`<p class="small no">This page doesn’t open any more.</p>`)}${show(n.loose, () => h`<p class="small warned">Open it first. The desk doesn’t know who posted it.</p>`)}</div>
+    <div class="acts">${act}${copyBtn(url, 'Copy', 'Link copied')}</div></li>`;
 }
 // Small marks that open the exact words behind a line of a brief
 export function marks(codes) {

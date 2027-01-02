@@ -2,10 +2,13 @@
 import { h, icon, raw, when as show, toast, copyText } from '../lib/dom.js';
 import { desk, finder, newIdSafe, save, sendJob, stamp, tab, jobFor } from '../lib/desk.js';
 import { answer, asEmail, plain, suggestions, note, makeAnswer, usedIn } from '../lib/answer.js';
+import { linkOf, replyLinks, withLink } from '../../core/reply.mjs';
+import { bareLink } from '../../core/links.mjs';
+import { wantsLink } from '../../core/search.mjs';
 import { LANG_NAME, clip, detectLang, squash } from '../../core/text.mjs';
 import { redact } from '../../core/captions.mjs';
 import { ORIGIN, sessionState, byStart, when, sessionEnd } from '../../core/records.mjs';
-import { campaignOptions, campaignName, copyBtn, dayTime, list, marks, notSaved, origin, pick, plural, progress, seniors, sheet, source, sourceOfNote, until, ago } from './parts.js';
+import { campaignOptions, campaignName, copyBtn, dayTime, linkRow, list, marks, notSaved, origin, pick, plural, progress, seniors, sheet, source, sourceOfNote, until, ago } from './parts.js';
 
 export const S = { message: '', campaign: '', lang: '', status: 'idle', result: null, open: -1, near: [], error: null, steps: {}, rated: '', deep: '', recent: tab.get('recent') || [] };
 let stop = null;
@@ -30,17 +33,33 @@ function sentences(r) {
     return raw(`${i ? ' ' : ''}${o ? h`<button type="button" class="s o-${o} ${x.odd ? 'odd' : ''}" style="--n:${i}" data-do="trace" data-i="${i}" aria-expanded="${S.open === i}">${x.t}</button>` : h`<span class="s plain ${x.odd ? 'odd' : ''}" style="--n:${i}">${x.t}</span>`}`);
   });
 }
+// The links they may mean. The one in the reply comes first, so it can be opened and checked before it is sent.
+function linkPart(r) {
+  const inside = replyLinks(r.reply); const here = new Map();
+  for (const [i, n] of Object.entries(r.notes)) { const k = bareLink(linkOf(n)); if (inside.has(k) && (!here.has(k) || n.type === 'link')) here.set(k, [i, n]); }
+  const sure = r.found === 'yes'; const rest = list(r.links).map((i) => [i, r.notes[i]]).filter(([, n]) => n && !inside.has(bareLink(linkOf(n))));
+  if (!rest.length && (sure || !here.size)) return '';
+  return h`<div class="part"><h3>${sure ? 'Other links they may mean' : rest.length ? 'Links it could be' : 'Open it before you send it'}</h3>
+    <ul class="links">${[...here.values()].filter(() => !sure).map(([, n]) => linkRow(n, h`<span class="pill on">In the reply</span>`))}${rest.map(([i, n]) => linkRow(n, '', h`<button type="button" class="btn sm" data-do="use-link" data-i="${i}">${icon('check')}Use this one</button>`))}</ul>
+    <button type="button" class="btn sm quiet" data-do="all-links" style="margin-top:8px">${icon('search')}See every link</button></div>`;
+}
+const stateOf = (r) => {
+  if (r.picked) return ['check', 'You chose this link', 'yes'];
+  if (r.found !== 'yes' && list(r.links).length && wantsLink(r.message)) return replyLinks(r.reply).size ? ['warn', 'This is probably the link', 'partly'] : ['warn', 'It could be one of these links', 'partly'];
+  return [...(FOUND[r.found] || FOUND.partly), r.found];
+};
 function result(r) {
   const used = [...new Set(r.reply.flatMap((x) => x.s))].map((n) => r.notes[n]).filter(Boolean);
   const shown = S.open >= 0 ? list(r.reply[S.open]?.s).map((n) => r.notes[n]).filter(Boolean) : used;
-  const [ic, label] = FOUND[r.found] || FOUND.partly;
+  const [ic, label, look] = stateOf(r);
   const deep = S.deep && (jobFor(S.deep) || desk.jobs.get(S.deep));
-  return h`<div class="line"><span class="state ${r.found}">${icon(ic)}${label}</span>${show(r.engine === 'Claude', () => h`<span class="pill">Checked by Claude</span>`)}</div>
+  return h`<div class="line"><span class="state ${look}">${icon(ic)}${label}</span>${show(r.engine === 'Claude', () => h`<span class="pill">Checked by Claude</span>`)}</div>
     ${show(r.reply.length, () => h`<p class="reply ${S.fresh ? 'fresh' : ''}" lang="${r.lang === 'hindi' ? 'hi' : 'en'}">${sentences(r)}</p>
     <div class="acts"><button type="button" class="btn go" data-do="copy-reply">${icon('copy')}Copy reply</button><button type="button" class="btn" data-do="copy-email">${icon('mail')}Copy as email</button>
       <div class="seg" role="group" aria-label="Language of the reply">${['english', 'hinglish', 'hindi'].map((l) => h`<button type="button" data-do="say" data-lang="${l}" aria-pressed="${r.lang === l}">${LANG_NAME[l]}</button>`)}</div></div>`)}
     ${show(r.know.length, () => h`<div class="part"><h3>Before you send</h3><ul class="dots">${r.know.map((k) => h`<li>${k}</li>`)}</ul></div>`)}
-    ${show(r.ask || r.found === 'no', () => h`<div class="askup"><h3>Needs a senior</h3><p>${r.ask || clip(r.message, 220)}</p><div class="acts" style="margin:0"><button type="button" class="btn" data-do="ask-senior">${icon('questions')}Ask a senior</button></div></div>`)}
+    ${linkPart(r)}
+    ${show(r.ask || (r.found === 'no' && !list(r.links).length), () => h`<div class="askup"><h3>Needs a senior</h3><p>${r.ask || clip(r.message, 220)}</p><div class="acts" style="margin:0"><button type="button" class="btn" data-do="ask-senior">${icon('questions')}Ask a senior</button></div></div>`)}
     ${show(shown.length, () => h`<div class="part"><h3>${S.open >= 0 ? 'The exact words behind this line' : 'Where this comes from'}</h3><ul style="display:grid;gap:10px">${shown.map((n) => source(sourceOfNote(n)))}</ul></div>`)}
     ${show(deep && ['starting', 'queued', 'running'].includes(deep.status), () => h`<div class="part">${progress(deep)}</div>`)}
     ${show(r.reply.length, () => h`<div class="part"><div class="acts" style="margin:0">${S.rated === 'kept' ? h`<span class="state">${icon('check')}Saved as a ready answer</span>` : S.rated === 'good'
@@ -50,7 +69,7 @@ function result(r) {
 }
 function ours() {
   if (S.status === 'thinking') return h`<span class="state">${raw('<span class="spin"></span>')}${S.steps.again ? 'Looking again with other words' : S.steps.notes ? `Writing from ${plural(S.steps.notes, 'note')}` : 'Looking through the notes'}</span><div class="think part" style="border:0"><i style="width:94%"></i><i style="width:82%"></i><i style="width:58%"></i></div>`;
-  if (S.status === 'error') return h`<span class="state no">${icon('warn')}${S.error.title}</span><p class="soft" style="margin-top:8px">${S.error.text}</p>${show(S.error.notes?.length, () => h`<div class="part"><h3>What the desk found</h3><ul style="display:grid;gap:10px">${S.error.notes.map((n) => source(sourceOfNote(n)))}</ul></div>`)}<div class="acts"><button type="button" class="btn" data-do="reply">Try again</button>${show(desk.bundle?.claude, () => h`<button type="button" class="btn" data-do="deep">${icon('agent')}Ask Claude instead</button>`)}</div>`;
+  if (S.status === 'error') return h`<span class="state no">${icon('warn')}${S.error.title}</span><p class="soft" style="margin-top:8px">${S.error.text}</p>${show(S.error.links?.length, () => h`<div class="part"><h3>Links it could be</h3><ul class="links">${S.error.links.map((n) => linkRow(n))}</ul></div>`)}${show(S.error.notes?.length, () => h`<div class="part"><h3>What the desk found</h3><ul style="display:grid;gap:10px">${S.error.notes.map((n) => source(sourceOfNote(n)))}</ul></div>`)}<div class="acts"><button type="button" class="btn" data-do="reply">Try again</button>${show(desk.bundle?.claude, () => h`<button type="button" class="btn" data-do="deep">${icon('agent')}Ask Claude instead</button>`)}</div>`;
   if (S.status === 'deep') return h`${progress(desk.jobs.get(S.deep))}<p class="soft" style="margin-top:12px">Claude reads the whole campaign, so this takes a minute or two. You can keep working.</p>`;
   if (S.result) return result(S.result);
   return h`<h2>The reply appears here</h2><p class="soft" style="margin-top:8px;max-width:52ch">Every line is underlined to show where it comes from. Tap a line to see the exact words.</p><ul class="legend">${[['page', 'A FlexiFunnels page says it'], ['live', 'Sir said it in a session, maybe only there'], ['senior', 'Arman sir, Saurabh sir or marketing confirmed it'], ['policy', 'Terms, refunds and help articles']].map(([o, t]) => h`<li>${origin(o)}<span class="soft">${t}</span></li>`)}</ul>${show(desk.ready && !pick('campaign', (c) => !c.hidden).length, () => h`<div class="askup"><h3>Nothing to answer from yet</h3><p>Start with the campaign that’s running now. Its page link is enough.</p><div class="acts" style="margin:0"><button type="button" class="btn" data-do="new-campaign">${icon('plus')}Add a campaign</button></div></div>`)}`;
@@ -59,7 +78,7 @@ function ours() {
 export function view() {
   return h`<div class="head"><h1>What did the customer ask?</h1></div>${strip()}
   <div class="bench"><form class="their" data-do="reply"><label class="label" for="msg">Customer’s message</label>
-    <textarea id="msg" name="message" data-input="typing" placeholder="Paste their chat or email here">${S.message}</textarea>
+    <textarea id="msg" name="message" data-input="typing" placeholder="Paste their chat or email here, or ask for a link">${S.message}</textarea>
     <div class="two"><label class="field"><span>About</span><select id="about" data-change="about">${campaignOptions(S.campaign, 'Any campaign')}</select></label>
       <label class="field"><span>Reply in</span><select id="lang" data-change="lang"><option value="">Their language</option>${Object.entries(LANG_NAME).map(([k, v]) => h`<option value="${k}" ${raw(S.lang === k ? 'selected' : '')}>${v}</option>`)}</select></label></div>
     <div class="go-row"><button class="btn go" ${raw(S.status === 'thinking' ? 'disabled' : '')}>Get reply</button><span class="hint">Ctrl or ⌘ + Enter</span>${show(S.message, () => h`<button type="button" class="btn quiet sm" data-do="clear-ask" style="margin-left:auto">Clear</button>`)}</div>
@@ -68,13 +87,22 @@ export function view() {
   ${show(S.recent.length, () => h`<section class="sect"><header><h2>Asked just now</h2></header><ul class="rows">${S.recent.slice(0, 6).map((r, i) => h`<li><button type="button" class="row" data-do="reopen" data-i="${i}"><div><b>${clip(r.message, 120)}</b><p class="soft small">${clip(plain(r), 150)}</p></div><span class="soft small">${ago(r.when)}</span></button></li>`)}</ul></section>`)}`;
 }
 
+// Every link in one list, for when it's quicker to look than to ask
+const A = { find: '' };
+function allLinks() {
+  const { finder: f, lean } = finder(); const q = squash(A.find).toLowerCase(); const words = q.split(' ').filter(Boolean);
+  let all = f.links(q, { lean, max: 5000, everywhere: true });
+  if (q) { const hit = new Set(f.find(q, { types: ['link'], limit: 5000 }).filter((r) => r.cover > 0.45).map((r) => bareLink(r.note.link))); all = all.filter((n) => hit.has(bareLink(n.link)) || words.every((w) => `${n.text} ${n.hint}`.toLowerCase().includes(w))); }
+  return sheet({ title: 'Every link the desk knows', sub: 'From webinar chats, pages, the calendar and the team’s updates', body: h`<input type="text" id="find-link" placeholder="What is it for, or where was it given?" value="${A.find}" data-input="find-link" autocomplete="off"><p class="soft small" style="margin:10px 0 4px">${plural(all.length, 'link')}${all.length > 80 ? ', the first 80 are shown' : ''}</p><ul class="links">${all.slice(0, 80).map((n) => linkRow(n))}</ul>` });
+}
+
 const keepRecent = (r) => { S.recent = [{ ...r, when: new Date().toISOString() }, ...S.recent.filter((x) => x.message !== r.message)].slice(0, 12); tab.set('recent', S.recent); };
 // on a phone the reply is below the message, so go there
 const reveal = () => { if (window.innerWidth <= 900) { document.activeElement?.blur?.(); document.querySelector('.ours')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); } };
 async function run(app, more = {}) {
-  const message = squash(S.message);
+  const message = squash(S.message); const near = () => (wantsLink(message) ? finder().finder.links(message, { campaign: S.campaign, lean: finder().lean, max: 6 }) : []);
   if (message.length < 3) { toast('Paste the customer’s message first', 'bad'); document.getElementById('msg')?.focus(); return; }
-  if (!desk.bundle?.groq) { const f = finder(); S.status = 'error'; S.error = { title: 'Groq isn’t connected', text: desk.bundle?.claude ? 'Claude can still answer this, it only takes longer.' : 'The admin can add a free Groq key in Admin. Until then, these notes should help.', notes: f.finder.pick(message, { campaign: S.campaign, lean: f.lean, max: 5 }) }; app.draw(); return; }
+  if (!desk.bundle?.groq) { const f = finder(); S.status = 'error'; S.error = { title: 'Groq isn’t connected', text: desk.bundle?.claude ? 'Claude can still answer this, it only takes longer.' : 'The admin can add a free Groq key in Admin. Until then, these notes should help.', links: near(), notes: f.finder.pick(message, { campaign: S.campaign, lean: f.lean, max: 5 }).filter((n) => n.type !== 'link') }; app.draw(); return; }
   stop?.abort(); stop = new AbortController(); const mine = stop; const before = more.only ? S.result : null;
   Object.assign(S, { status: 'thinking', steps: {}, open: -1, error: null, rated: '', deep: '', result: null }); app.draw(); reveal();
   try {
@@ -86,7 +114,7 @@ async function run(app, more = {}) {
     if (e.kind === 'stopped' || mine !== stop) return;
     const f = finder();
     if (before) { Object.assign(S, { status: 'done', result: before, lang: before.lang }); app.draw(); toast(e.kind === 'limit' ? 'Groq’s free limit is used up for now, so the reply stays as it was.' : e.message, 'bad'); return; }
-    S.status = 'error'; S.error = { title: e.kind === 'limit' ? 'Groq’s free limit is used up for now' : 'No reply this time', text: e.kind === 'limit' ? `It opens again in ${e.wait > 90 ? plural(Math.ceil(e.wait / 60), 'minute') : plural(e.wait || 60, 'second')}. Until then, these notes should help.` : e.message, notes: f.finder.pick(message, { campaign: S.campaign, lean: f.lean, max: 5 }) };
+    S.status = 'error'; S.error = { title: e.kind === 'limit' ? 'Groq’s free limit is used up for now' : 'No reply this time', text: e.kind === 'limit' ? `It opens again in ${e.wait > 90 ? plural(Math.ceil(e.wait / 60), 'minute') : plural(e.wait || 60, 'second')}. Until then, these notes should help.` : e.message, links: near(), notes: f.finder.pick(message, { campaign: S.campaign, lean: f.lean, max: 5 }).filter((n) => n.type !== 'link') };
     app.draw(); reveal();
   }
 }
@@ -105,8 +133,12 @@ export const actions = {
     const r = S.result; const lang = el.dataset.lang;
     if (r.lang === lang) return;
     S.lang = lang; const sel = document.getElementById('lang'); if (sel) sel.value = lang;
-    S.message = r.message; run(app, { lang, only: Object.values(r.notes) });
+    const chosen = r.picked && linkOf(r.notes[r.picked]);
+    S.message = r.message; run(app, { lang, only: Object.values(r.notes), was: r, ...(chosen ? { extra: `The teammate has checked it: the right link is ${chosen}. Give this one.` } : {}) });
   },
+  'use-link'(app, el) { S.result = withLink(S.result, +el.dataset.i); Object.assign(S, { open: -1, rated: '' }); keepRecent(S.result); note({ q: S.result.message, campaign: S.result.campaign, found: 'picked', used: usedIn(S.result) }); app.draw(); toast('Put in the reply'); document.querySelector('.ours')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); },
+  'all-links'(app) { A.find = ''; app.sheet(allLinks); },
+  'find-link'(app, el) { A.find = el.value; app.draw(); },
   'use-ready'(app, el) {
     const n = S.near[+el.dataset.i].note;
     S.result = { found: 'ready', reply: [{ t: n.text, s: [1] }], know: list(n.src).some((c) => c.startsWith('h:')) && n.origin !== 'senior' ? ['This comes from what Sir said live.'] : [], ask: '', notes: { 1: n }, lang: detectLang(n.text), engine: '', message: squash(S.message), campaign: n.campaign };

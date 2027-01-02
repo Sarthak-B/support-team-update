@@ -1,5 +1,6 @@
 // Finds the notes that answer a question. Everything happens in the browser, so it is instant and free.
 import { keys, likeness, toLatin, tokensOf, topics } from './text.mjs';
+import { bareLink } from './links.mjs';
 import { DAY, when } from './records.mjs';
 
 const TYPE_BOOST = { answer: 1.7, update: 1.45, ready: 1.3, fact: 1.25, change: 1.2, heard: 1.15, calendar: 1.1, note: 1.15, pagefact: 1.05, hostchat: 1, link: 1.05, pagetext: 0.85, script: 0.8, digest: 0.6 };
@@ -15,15 +16,24 @@ const LAST = /\b(last|latest|recent|pichl[aei]|previous|purana)\b/g;
 // "koi naya offer hai?" asks for the latest
 const LATELY = /\b(new|nay[aie]|latest|updates?|recent|recently|changed?|badla|badal\w*)\b/;
 const has = (re, q) => q.search(re) >= 0;
+// "AI tool ka link bhej dijiye", "where do I download the template?": they want to be sent somewhere
+const LINK = /\b(links?|lnk|urls?)\b/;
+const PLACE = /\b(tools?|gpts?|prompts?|templates?|forms?|sheets?|files?|pdfs?|pages?|site|website|drive|notion|group|channel|extension|app|kit|replay|recording|checkout|download|register|registration|join)\b/;
+const WHERE = /\b(where|kaha|kahan|kidhar|send|share|give|bhej\w*|dijiye|dijiyega|dedo|de do|dena|dedijiye|open|khul\w*|download|(nahin?|nhi|nai) mil\w*|not (get|got|received|found)|didn'?t (get|receive|find))\b/;
+// the asking itself, and where they saw it, say nothing about what the link is for
+const AROUND = /\b(links?|lnk|urls?|give|gave|given|send|sent|shared?|bhej\w*|dijiye\w*|dijie\w*|de|do|dedo|dena|chahiye|chaiye|mil[aei]\w*|zoom|chat|webinar|ct ?vtt|vtt|captions?|transcript|recorded|files?|pages?|posted?|put|where|kahan?|kidhar|find|found|please|customer|asking|wants?|need)\b/g;
+const whatFor = (query) => { const q = toLatin(query).toLowerCase().replace(/https?:\S+/g, ' ').replace(AROUND, ' '); return topics(q).size ? q : query; };
+export const wantsLink = (query) => { const q = toLatin(query).toLowerCase(); return LINK.test(q) || (PLACE.test(q) && WHERE.test(q)); };
 
 // The words of a note, kept from one look to the next: when something new comes in, only that has to be read
 const read = new Map();
 function wordsOf(n) {
-  const id = `${n.title || ''}\n${n.text}\n${n.quote || ''}`; let tf = read.get(id); if (tf) return tf;
+  const id = `${n.title || ''}\n${n.text}\n${n.quote || ''}\n${n.hint || ''}`; let tf = read.get(id); if (tf) return tf;
   tf = new Map();
   for (const [k, w] of keys(n.title || '')) tf.set(k, (tf.get(k) || 0) + w * 1.6);
   for (const [k, w] of keys(n.text)) tf.set(k, (tf.get(k) || 0) + w);
   if (n.quote) for (const [k, w] of keys(n.quote)) tf.set(k, (tf.get(k) || 0) + w * 0.7);
+  if (n.hint) for (const [k, w] of keys(n.hint)) tf.set(k, (tf.get(k) || 0) + w * 0.6); // words that lead to it but aren't shown
   if (read.size > 60000) read.clear();
   read.set(id, tf); return tf;
 }
@@ -142,35 +152,53 @@ export class Finder {
     return all.slice(0, has(LAST, q) ? 1 : 2);
   }
 
+  // The links it could be, best first. People rarely use a link's own name ("the AI tool from day 2"), so when few match,
+  // the newest ones follow: the AI can tell from what each opens.
+  // least: how close a link's words have to come to those of the best one, 0 to 1
+  links(query, { campaign = '', lean = {}, max = 10, skip = new Set(), everywhere = false, least = 0 } = {}) {
+    const score = new Map(this.find(/https?:\/\//.test(query) ? query : whatFor(query), { campaign: everywhere ? '' : campaign, lean, limit: 500, types: ['link'] }).map((r) => [r.note, r.score])); const top = Math.max(1e-6, ...score.values());
+    const out = new Map();
+    for (const n of this.notes) {
+      if (n.type !== 'link' || skip.has(n.key) || (!everywhere && campaign && n.campaign && n.campaign !== campaign)) continue;
+      if ((score.get(n) || 0) / top < least) continue;
+      const v = (score.get(n) || 0) / top + (when(n.when) ? 0.2 / (1 + this.age(n) / 10) : 0) + (n.from === 'team' || n.from === 'chat' ? 0.08 : 0) - (n.loose ? 0.3 : 0) - (n.gone ? 0.3 : 0) + (!campaign && n.campaign ? (lean[n.campaign] || 0) * 0.3 : 0);
+      const k = bareLink(n.link); if (!(out.get(k)?.v >= v)) out.set(k, { n, v });
+    }
+    return [...out.values()].sort((a, b) => b.v - a.v).slice(0, max).map((x) => x.n);
+  }
+
   // The handful of notes an AI needs: best first, from different places, within a size limit.
   // whole: for an AI that can read everything, so what is known about the campaign follows, matching or not.
-  pick(query, { budget = 2300, max = 14, whole = false, ...opts } = {}) {
-    const found = this.find(query, { ...opts, limit: whole ? 600 : 60 });
+  // keep: notes from a first look that were useful. skip: the ones that weren't, so a second look brings others.
+  pick(query, { budget = 2300, max = 14, whole = false, keep = [], skip = new Set(), everywhere = false, ...opts } = {}) {
+    const found = this.find(query, { ...opts, limit: whole ? 600 : 60 }); const linky = !whole && wantsLink(query);
     const out = []; const per = {}; const seen = new Set(); const told = {};
     let used = 0;
     const take = (n) => {
-      if (out.length >= max || out.includes(n)) return;
-      const sig = n.text.slice(0, 90).toLowerCase();
+      if (out.length >= max || out.includes(n) || skip.has(n.key)) return;
+      const sig = n.type === 'link' ? bareLink(n.link) : n.text.slice(0, 90).toLowerCase();
       const from = n.type === 'heard' ? '' : n.src?.[0]; // the same point, told again in another part of the brief
       if (seen.has(sig) || (!whole && from && told[from] >= 2)) return;
       if (!whole && n.type === 'heard' && out.some((o) => o.type === 'heard' && o.session !== n.session && likeness(o.text, n.text) > 0.72)) return; // said in every session: once is enough
-      const cost = Math.min(190, tokensOf(n.text) + 24);
+      const cost = Math.min(190, tokensOf(n.text) + (n.type === 'link' ? 42 : 24));
       if (used + cost > budget) return;
       out.push(n); seen.add(sig); used += cost; if (from) told[from] = (told[from] || 0) + 1;
     };
+    keep.forEach(take); if (linky) budget -= 1000; // room for the links
     this.recap(query, opts.campaign).forEach(take);
     const top = found[0]?.score || 0;
     for (const r of found) {
       if (r.score < top * (whole ? 0.05 : 0.16)) break;
       if (r.note.type === 'digest' && per.digest && !whole) continue;
-      const g = r.note.origin + (r.note.type === 'script' ? 's' : '');
-      if (!whole && (per[g] || 0) >= (g === 'lives' ? 4 : 6)) continue;
+      const g = r.note.type === 'link' ? 'link' : r.note.origin + (r.note.type === 'script' ? 's' : '');
+      if (!whole && (per[g] || 0) >= (g === 'lives' ? 4 : g === 'link' ? 3 : g === 'plan' && linky ? 2 : 6)) continue;
       const had = out.length; take(r.note);
       if (out.length === had) continue;
       per[g] = (per[g] || 0) + 1; if (r.note.type === 'digest') per.digest = 1;
       if (out.length === 3) this.beside(out.slice(), opts.campaign || out.find((n) => n.campaign)?.campaign || '').forEach(take);
     }
     if (out.length && out.length < 3) this.beside(out.slice(), opts.campaign || out.find((n) => n.campaign)?.campaign || '').forEach(take);
+    if (linky) { budget += 1000; max += 10; this.links(query, { ...opts, skip, everywhere, max: 10 }).forEach(take); }
     // the news comes on top of that, so it never pushes an answer out
     const likely = opts.campaign || out.find((n) => n.campaign)?.campaign || '';
     const news = this.news({ campaign: opts.campaign, likely, lean: opts.lean, max: LATELY.test(toLatin(query).toLowerCase()) ? 6 : 3 });

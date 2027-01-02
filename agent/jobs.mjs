@@ -7,12 +7,15 @@ import { newId } from '../core/crypto.mjs';
 import * as P from '../core/prompts.mjs';
 import { rows, when, DAY, matchSession, campaignState, notesOf, noteLine, sessionNews, showDate, showTime } from '../core/records.mjs';
 import { clip, clock, detectLang, likeness, squash, tokensOf } from '../core/text.mjs';
-import { redact, passages, parsePlainTranscript } from '../core/captions.mjs';
+import { CHAT, redact, passages, parsePlainTranscript, linksOf, speakersIn, splitChat, teamIn } from '../core/captions.mjs';
+import { bareLink } from '../core/links.mjs';
 import { Finder } from '../core/search.mjs';
+import { settle } from '../core/reply.mjs';
 import { withBrowser, readPage, pageText, PageError, textHash } from './page.mjs';
 import { zoomReady, zoomToken, zoomHosts, recordings, wanted, captionsPending, fetchScript, ZoomError } from './zoom.mjs';
 import { ROOM, canListen, collectSound, ffmpegReady, listen, needsEars, piecesOf, plan, soundFiles } from './ears.mjs';
 import { buildBrief, applyBrief } from './brief.mjs';
+import { openLinks } from './links.mjs';
 
 const WORK = process.env.WORK_DIR || '.work';
 
@@ -176,11 +179,11 @@ function tidy(all) {
 
 // The AI goes through some of what was said, together with what the team posted in the chat meanwhile
 async function goThrough(ctx, s, script, said, from = 0) {
-  const marks = said.map((p) => ({ p, line: `[${clock(p.t0)}] ${p.text}` })); const at = new Map(marks.map((m) => [m.line, m.p])); const { ai } = ctx;
+  const marks = said.map((p) => ({ p, line: `[${clock(p.t0)}] ${p.text}` })); const at = new Map(marks.map((m) => [m.line, m.p])); const { ai } = ctx; const opens = new Map(linksOf(script).map((l) => [bareLink(l.url), l.title]));
   return ai.over(marks.map((m) => m.line), async (lines, part, n) => {
     const t0 = part === 1 ? from : at.get(lines[0])?.t0 ?? from;
     const t1 = at.get(lines.at(-1))?.t1 ?? t0 + 600;
-    const chat = list(script.host).filter((m) => m.t >= t0 - 30 && m.t <= t1 + 60).map((m) => `[${clock(m.t)}] ${clip(m.text.replace(/\n/g, ' '), 260)}`).join('\n');
+    const chat = list(script.host).filter((m) => !m.private && m.t >= t0 - 30 && m.t <= t1 + 60).map((m) => `[${clock(m.t)}] ${clip(m.text.replace(/\n/g, ' '), 260)}${list(m.links).map((u) => opens.get(bareLink(u))).filter(Boolean).map((t) => ` (opens “${clip(t, 80)}”)`).join('')}`).join('\n');
     const r = await ai.json({ system: P.HEARD_SYSTEM, prompt: P.heardPrompt({ title: s.title, part, parts: n, from: from > 0 ? clock(t0) : '', text: lines.join('\n'), chat: ai.claude ? chat : clip(chat, 2400) }), shape: P.HEARD_SHAPE, maxOut: 2400 });
     return { about: squash(r.about), points: list(r.points).map((x) => ({ t: Math.min(Math.max(sec(x.t), t0), t1), k: x.k || 'other', text: clip(x.text, 420), said: clip(x.said || '', 200), sure: x.sure !== false })).filter((x) => x.text) };
   }, { room: ai.claude ? 45000 : 3700 }); // ten minutes of Hindi fit in one request
@@ -214,7 +217,7 @@ export async function hear(ctx, sid, { again = false } = {}) {
   if (trouble) ctx.aiProblem = problem(trouble);
   log(`${points.length} points so far`);
   const heard = {
-    id: sid, made_at: nowIso(), ai: ai.name, about: [...about].sort((a, b) => a[0] - b[0]).map(([, t]) => t).filter(Boolean), points, links: chatLinks(script), asked: list(was?.asked).length ? was.asked : await groupAsked(ctx, s, script),
+    id: sid, made_at: nowIso(), ai: ai.name, about: [...about].sort((a, b) => a[0] - b[0]).map(([, t]) => t).filter(Boolean), points, asked: list(was?.asked).length ? was.asked : await groupAsked(ctx, s, script),
     ...(bits ? { read: read.sort((a, b) => a - b), parts: [...about] } : {}),
     stats: { minutes: Math.round((list(script.passages).at(-1)?.t1 || 0) / 60), chat: list(script.host).length, asked: list(script.asked).length },
   };
@@ -230,12 +233,6 @@ export function unread(db) {
     return !h && !k.ears?.left && !!(k.passages?.length || k.host?.length); // garbled captions wait while the recording itself can still be listened to
   }).sort((a, b) => when(db.session[b.id].start) - when(db.session[a.id].start)).map((k) => k.id);
 }
-
-const chatLinks = (script) => {
-  const out = new Map();
-  for (const m of list(script.host)) for (const url of list(m.links)) { const e = out.get(url); if (e) e.times++; else out.set(url, { t: m.t, url, what: clip(m.text.replace(url, '').replace(/\n/g, ' '), 160), times: 1 }); }
-  return [...out.values()];
-};
 
 async function groupAsked(ctx, s, script) {
   const asked = list(script.asked);
@@ -299,19 +296,24 @@ async function collectZoom(ctx, { days, count: only = false }) {
   found.sort((a, b) => when(b.start_time) - when(a.start_time));
   const done = new Set(rows(db, 'session').filter((s) => s.zoom?.uuid && (s.has?.captions || s.no_captions)).map((s) => s.zoom.uuid));
   const fresh = found.filter((m) => !done.has(m.uuid));
-  const ears = canListen() && z.ears !== 'never'; const items = []; const queue = []; let waiting = 0;
+  const ears = canListen() && z.ears !== 'never'; const items = []; const queue = []; const talks = []; let waiting = 0;
   for (const m of fresh) {
     if (items.length >= 12) break;
     if (captionsPending(m, ears)) { waiting++; continue; }
-    const { cues, ...script } = await fetchScript(m, token, store.settings.team_names);
+    const { cues, chat, ...script } = await fetchScript(m, token);
     const it = { uuid: m.uuid, zid: String(m.id || ''), topic: m.topic, start: m.start_time, minutes: m.duration, share: m.share_url || '', host: m.host, script, unclear: needsEars(cues, z.ears || 'auto', m.duration || 0) && soundFiles(m).length > 0 };
     if (it.unclear) {
       const print = voiceprint(script); // a recorded webinar that is played again was listened to before
       it.twin = rows(db, 'script').find((o) => o.source === 'recording' && !o.ears?.left && sameVoice(o.print, print) > 0.62)?.id || '';
       if (ears && !it.twin) queue.push({ m, uuid: m.uuid, start: m.start_time, script, pieces: piecesOf(m), heard: () => false });
     }
-    items.push(it);
+    items.push(it); talks.push({ chat, voices: speakersIn(cues), give: (said) => Object.assign(script, said) });
   }
+  const chats = await oldChats(ctx, found, token, days, talks);
+  // Who is on the team shows in all chats together: someone who keeps posting our links in one webinar is known in the others
+  const team = store.settings.team_names; const known = new Set(rows(db, 'script').flatMap((k) => list(k.chat?.names)));
+  for (const t of talks) splitChat(t.chat, team, teamIn(t.chat, team, t.voices)).chat.names.forEach((n) => known.add(n));
+  for (const t of talks) t.give(splitChat(t.chat, team, teamIn(t.chat, team, [...t.voices, ...known])));
   for (const k of rows(db, 'script').filter((x) => x.ears?.left)) {
     const m = found.find((x) => x.uuid === db.session[k.id]?.zoom?.uuid); const some = piecewise(k) || k.ears.upTo > 0;
     // Zoom no longer lists it, or it couldn't be listened to for too long: Zoom's captions will have to do
@@ -329,7 +331,35 @@ async function collectZoom(ctx, { days, count: only = false }) {
   }
   sound.sort((a, b) => a.turn - b.turn);
   log(`Zoom: ${names.length} accounts, ${found.length} webinars, ${items.length} new, ${waiting} waiting for captions, ${queue.length} to listen to, ${sound.length * 10} minutes of them now`);
-  return { items, sound, accounts: names.length, webinars: found.length, waiting, left: Math.max(0, fresh.length - items.length - waiting), problems };
+  return { items, chats, sound, accounts: names.length, webinars: found.length, waiting, left: Math.max(0, fresh.length - items.length - waiting), problems };
+}
+
+// Chats that were read before the desk kept every link are read again, once. Only what came from the chat is renewed.
+async function oldChats(ctx, found, token, days, talks) {
+  const { store, log } = ctx; const { db } = store; const out = [];
+  for (const k of rows(db, 'script').filter((x) => !(x.chat?.v >= CHAT) && db.session[x.id]?.zoom?.uuid).slice(0, 60)) {
+    const s = db.session[k.id]; const m = found.find((x) => x.uuid === s.zoom.uuid);
+    if (!m) { const age = (Date.now() - when(s.start)) / DAY; if (age < days - 1 || age >= 119) out.push({ id: k.id, links: linksOf(k), chat: { v: CHAT, messages: 0 } }); continue; } // Zoom doesn't have it any more
+    try {
+      const { cues, chat } = await fetchScript(m, token); const it = { id: k.id, again: true }; out.push(it);
+      talks.push({ chat, voices: speakersIn(cues), give: (said) => Object.assign(it, chat.length ? said : { links: linksOf(k), chat: said.chat }) });
+    } catch (e) { log(`A chat couldn't be read again: ${e.kind || e.name}`); }
+  }
+  return out;
+}
+async function placeChats(ctx, chats) {
+  const { store } = ctx; const { db } = store; let n = 0;
+  for (const { id, again, ...said } of chats) { const k = db.script[id]; if (!k) continue; await store.put('script', id, { ...k, ...said }); if (again) n++; }
+  return n;
+}
+// Tells the team how many links they can now ask for, and renews the lines of those sessions
+async function tellLinks(ctx, ids) {
+  const { store } = ctx; const { db } = store; const sure = new Set();
+  for (const id of ids) {
+    linksOf(db.script[id]).filter((l) => l.by === 'team').forEach((l) => sure.add(bareLink(l.url)));
+    const line = rows(db, 'update').find((u) => u.kind === 'agent' && u.session === id); if (line && db.heard[id]) await tell(store, db.session[id].campaign, sessionNews(db, id), { session: id, at: line.at });
+  }
+  if (sure.size) await tell(store, '', `Went through the chat of ${count(ids.length, 'past webinar')} again and kept every link: ${count(sure.size, 'link')} the team posted. Ask for any of them in your own words.`);
 }
 
 async function placeRecordings(ctx, items) {
@@ -337,7 +367,7 @@ async function placeRecordings(ctx, items) {
   for (const it of items) {
     const was = matchSession(rows(db, 'session'), { start: it.start, topic: it.topic, uuid: it.uuid });
     const id = was?.id || `z-${newId(8)}`;
-    const any = it.script.passages.length || it.script.host.length;
+    const any = it.script.passages.length || it.script.host.length || it.script.links.length;
     await store.put('session', id, {
       ...(was || { id, title: clip(it.topic || 'Webinar', 90), campaign: guessCampaign(db, it.topic, it.start), start: it.start, minutes: it.minutes, from: 'zoom', by: 'Agent', created_at: nowIso() }),
       status: 'done', zoom: { uuid: it.uuid, id: it.zid, topic: it.topic, share_url: it.share, host: it.host },
@@ -395,11 +425,12 @@ export const JOBS = {
       const sc = ctx.store.db.script[job.id];
       if (!sc) throw Object.assign(new Error('There are no captions for this session yet.'), { expected: true, hint: 'Upload the closed caption file (.vtt) from the Zoom recording.' });
       if (sc.raw) { const cues = parsePlainTranscript(sc.raw); delete sc.raw; sc.passages = passages(cues); }
+      if (!sc.links) sc.links = linksOf(sc);
       if (!sc.print) sc.print = voiceprint(sc);
       await ctx.store.put('script', job.id, sc);
       return {};
     },
-    async understand(ctx, job, s) { s.report = await understandSessions(ctx, [job.id], { again: true }); },
+    async understand(ctx, job, s) { await openLinks(ctx.store); s.report = await understandSessions(ctx, [job.id], { again: true }); },
   },
 
   // every half hour: new recordings, and pages that changed
@@ -407,7 +438,10 @@ export const JOBS = {
     async collect(ctx, job) {
       const s = { zoom: null, pages: [] };
       const first = !rows(ctx.store.db, 'session').some((x) => x.zoom?.uuid);
-      if (zoomReady()) { const unheard = rows(ctx.store.db, 'script').filter((k) => k.ears?.left).map((k) => (Date.now() - when(ctx.store.db.session[k.id]?.start)) / DAY); try { s.zoom = await collectZoom(ctx, { days: job.days || (first ? 30 : Math.min(40, Math.ceil(Math.max(9, ...unheard) + 1))) }); } catch (e) { s.zoomProblem = problem(e); ctx.log(`Zoom: ${e.kind || e.name}`); } }
+      if (zoomReady()) {
+        const age = (k) => (Date.now() - when(ctx.store.db.session[k.id]?.start)) / DAY; const all = rows(ctx.store.db, 'script'); const unheard = all.filter((k) => k.ears?.left).map(age); const unread = all.filter((k) => !(k.chat?.v >= CHAT) && ctx.store.db.session[k.id]?.zoom?.uuid).map(age);
+        try { s.zoom = await collectZoom(ctx, { days: job.days || (first ? 30 : Math.ceil(Math.max(9, Math.min(39, Math.max(0, ...unheard)), Math.min(120, Math.max(0, ...unread))) + 1)) }); } catch (e) { s.zoomProblem = problem(e); ctx.log(`Zoom: ${e.kind || e.name}`); }
+      }
       const due = rows(ctx.store.db, 'page').filter((p) => p.url && !p.text && !p.hidden && (!p.campaign || ['on', 'upcoming'].includes(campaignState(ctx.store.db.campaign[p.campaign] || {}, ctx.store.db)))
         && Date.now() - Math.max(when(ctx.store.db.read[p.id]?.read_at), when(ctx.store.db.read[p.id]?.tried_at)) > (p.campaign ? 20 : 7 * 24) * 3600000).slice(0, 12);
       if (due.length) s.pages = await collectPages(ctx.store, due.map((p) => p.id), ctx.log);
@@ -415,6 +449,8 @@ export const JOBS = {
     },
     async understand(ctx, job, s) {
       const placed = await placeRecordings(ctx, s.zoom?.items || []); const last = ctx.store.db.job.watch?.result?.sound;
+      const again = await placeChats(ctx, s.zoom?.chats || []); const opened = await openLinks(ctx.store);
+      if (again) await tellLinks(ctx, s.zoom.chats.filter((c) => c.again).map((c) => c.id));
       const sound = await listenTo(ctx, s.zoom?.sound || [], placed);
       // whatever nobody has gone through yet, also from earlier runs when the AI was at its limit
       const heard = await understandSessions(ctx, ctx.ai.ready ? turn(ctx, unread(ctx.store.db)) : []);
@@ -422,10 +458,14 @@ export const JOBS = {
       const pages = await understandPages(ctx, s.pages.filter((p) => p.error || ctx.store.db.read[p.id]?.hash !== p.read.hash || !ctx.store.db.read[p.id]?.ai));
       for (const p of s.pages) { const r = ctx.store.db.read[p.id]; if (!p.error && r && r.hash === p.read.hash) await ctx.store.put('read', p.id, { ...r, read_at: p.read.read_at, problem: undefined }); }
       const behind = ctx.ai.ready ? outdated(ctx.store.db).slice(0, 3) : []; for (const cid of behind) await rebrief(ctx, cid);
-      s.quiet = !heard.length && !pages.length && !s.zoomProblem && !s.pages.length && !behind.length && !sound;
+      s.quiet = !heard.length && !pages.length && !s.zoomProblem && !s.pages.length && !behind.length && !sound && !again && !opened.tried;
       s.report = [...heard, ...pages];
-      s.result = { zoom: s.zoom ? { accounts: s.zoom.accounts, webinars: s.zoom.webinars, added: placed.size, waiting: s.zoom.waiting, left: s.zoom.left } : null, zoom_problem: s.zoomProblem || null, sound: sound || { minutes: 0, slow: !!last?.slow, ...(when(last?.until) > Date.now() ? { until: last.until } : {}) } };
-      if (s.zoom) { s.zoom.items = []; s.zoom.sound = []; }
+      if (again || placed.size) { // only numbers: what the links are stays locked
+        const all = [...new Map([...(s.zoom.chats || []).map((c) => c.id), ...placed.values()].flatMap((id) => linksOf(ctx.store.db.script[id])).map((l) => [bareLink(l.url), l])).values()];
+        console.log(`::notice title=Chats::${again} read again, ${placed.size} new, ${all.length} links, ${all.filter((l) => l.by === 'team').length} from the team, ${opened.found} of ${opened.tried} opened`);
+      }
+      s.result = { chats: CHAT, zoom: s.zoom ? { accounts: s.zoom.accounts, webinars: s.zoom.webinars, added: placed.size, waiting: s.zoom.waiting, left: s.zoom.left } : null, zoom_problem: s.zoomProblem || null, sound: sound || { minutes: 0, slow: !!last?.slow, ...(when(last?.until) > Date.now() ? { until: last.until } : {}) } };
+      if (s.zoom) { s.zoom.items = []; s.zoom.sound = []; s.zoom.chats = []; }
     },
   },
 
@@ -455,9 +495,10 @@ export const JOBS = {
       const lean = Object.fromEntries(rows(db, 'campaign').map((c) => [c.id, campaignState(c, db) === 'ended' ? -0.25 : 0.3]));
       const notes = finder.pick(job.q, { campaign: job.campaign, lean, ...(ai.claude ? { budget: 40000, max: 320, whole: true } : {}) });
       const lang = job.lang || detectLang(job.q);
-      const r = await ai.json({ system: P.askSystem(lang), prompt: P.askPrompt({ message: redact(clip(job.q, 2500)), notes: notes.map((n, i) => noteLine(n, i + 1, db)).join('\n'), now: `${showDate(Date.now(), { year: true })}, ${showTime(Date.now())} IST` }), shape: P.ASK_SHAPE, maxOut: 1100 });
-      const used = [...new Set(list(r.reply).flatMap((x) => list(x.s)))].filter((n) => notes[n - 1]);
-      s.result = { found: r.found, reply: list(r.reply).map((x) => ({ t: squash(x.t), s: list(x.s).filter((n) => used.includes(n)) })).filter((x) => x.t), know: list(r.know).map(squash).filter(Boolean), ask: squash(r.ask), lang, notes: Object.fromEntries(used.map((n) => [n, { ...notes[n - 1], n: undefined }])) };
+      const message = redact(clip(job.q, 2500));
+      const r = await ai.json({ system: P.askSystem(lang), prompt: P.askPrompt({ message, notes: notes.map((n, i) => noteLine(n, i + 1, db)).join('\n'), now: `${showDate(Date.now(), { year: true })}, ${showTime(Date.now())} IST` }), shape: P.ASK_SHAPE, maxOut: 1100 });
+      const out = settle(r, notes, message, { lang, db }); const used = [...new Set([...out.reply.flatMap((x) => x.s), ...out.links.slice(0, 8)])];
+      s.result = { ...out, lang, notes: Object.fromEntries(used.map((n) => [n, { ...notes[n - 1], n: undefined, hint: undefined }])) };
     },
   },
 

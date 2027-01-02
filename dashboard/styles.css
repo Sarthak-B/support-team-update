@@ -134,6 +134,8 @@ input:focus, select:focus, textarea:focus { border-color: var(--lit); box-shadow
 .legend { display: grid; gap: 9px; margin-top: 18px; } .legend li { display: flex; flex-wrap: wrap; gap: 2px 12px; align-items: baseline; } .legend .origin { min-width: 172px; }
 .think { display: grid; gap: 14px; padding-top: 4px; } .think i { display: block; height: 14px; border-radius: 7px; background: linear-gradient(90deg, var(--line) 30%, color-mix(in srgb, var(--line) 60%, var(--lit)) 50%, var(--line) 70%) 0 0 / 300% 100%; animation: wait 1.5s linear infinite; }
 @keyframes wait { from { background-position: 100% 0; } to { background-position: -50% 0; } }
+.links { display: grid; } .links > li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 12px 0; border-top: 1px solid var(--line); } .links > li:first-child { border-top: 0; padding-top: 4px; } .ours .links > li { border-color: color-mix(in srgb, var(--line) 80%, var(--ink) 12%); }
+.links > li > div:first-child { flex: 1 1 240px; min-width: 0; } .links b { font-weight: 600; } .links .to { display: block; width: fit-content; max-width: 100%; margin: 1px 0 4px; color: var(--o); font-weight: 500; text-decoration: underline var(--u) var(--o) 1.5px; text-underline-offset: 4px; text-decoration-skip-ink: none; overflow-wrap: anywhere; } .links .acts { margin: 0; gap: 8px; } .warned { color: var(--live); }
 .askup { margin-top: 18px; padding: 15px; border-radius: 14px; background: var(--ground); display: grid; gap: 10px; }
 
 /* ---------- lists */

@@ -11,6 +11,7 @@ The campaign in the pictures is made up.
 ## What it does
 
 - **Ask.** Paste a customer's chat or email and get a reply in their language (English, Hindi or Hinglish). Tap any line to see the exact words behind it. If the notes don't cover something, it says so and passes the question to a senior.
+- **Links.** Ask for one in any words ("the AI tool from day 2"). The desk keeps every link from webinar chats, pages, updates and the calendar, with what was written next to it, what Sir was saying and what it opens. When it isn't sure which one is meant, it shows the ones it could be.
 - **Calendar.** Every session, past and coming, with its replay link one tap away.
 - **Campaigns.** Give it a page link. The agent reads the whole page, including popups, pictures and the checkout it leads to, then writes a brief: offers, bonuses, who gets what, what customers are likely to misread, and the questions they will ask.
 - **Said live, not on the page.** After each webinar the agent goes through the Zoom captions and chat, and lists what was promised live but isn't written anywhere.
