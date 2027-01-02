@@ -82,7 +82,7 @@ export class Finder {
       let v = s * (TYPE_BOOST[n.type] || 1);
       if (campaign && n.campaign === campaign) v *= 1.25;
       else if (!campaign && n.campaign) v *= 1 + (lean[n.campaign] || 0);
-      if (n.origin === 'live' && n.when) v *= 0.9 + 0.3 / (1 + this.age(n) / 7); // the newest session first when two say the same
+      if (n.origin === 'live' && n.when) v *= (0.9 + 0.3 / (1 + this.age(n) / 7)) / (1 + 0.22 * Math.min(6, n.turn || 0)); // the newest session first when two say the same
       if (n.near != null) v *= (0.75 + 0.6 * n.near) * (days.has(n.days) ? (n.days > 0 ? 1.7 : 1.5) : 1); // this week's session before last month's
       out.push({ note: n, score: v, cover: (hit.get(i) || 0) / Math.max(1e-6, [...q].reduce((t, [k, w]) => t + (k[0] !== '~' ? w : 0), 0)) });
     }

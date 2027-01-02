@@ -132,11 +132,25 @@ const list = (x) => (Array.isArray(x) ? x : []);
 // What matters most in a session, for support: what was offered and on what condition, before what was taught
 export const KIND_RANK = ['offer', 'price', 'bonus', 'who', 'condition', 'refund', 'date', 'join', 'promise', 'link', 'contact', 'faq', 'other', 'agenda'];
 export const bestPoints = (h, n) => list(h?.points).filter((p) => p.k !== 'agenda').sort((a, b) => (a.sure === false) - (b.sure === false) || KIND_RANK.indexOf(a.k) - KIND_RANK.indexOf(b.k)).slice(0, n);
+// How much of a recording the agent has listened to itself, in minutes
+export const minutesHeard = (k) => (list(k?.ears?.heard).length ? k.ears.heard.length * 10 : Math.round((k?.ears?.upTo || 0) / 60));
+// Recordings nothing is known from yet, because the agent still has to listen to them
+export const inLine = (db) => rows(db, 'script').filter((k) => k.ears?.left && !list(db.heard[k.id]?.points).length && db.session[k.id] && !db.session[k.id].hidden);
+// What was learned from a session, in one line
+export function sessionNews(db, id) {
+  const s = db.session[id]; const h = db.heard[id]; const k = db.script[id]; const n = list(h?.points).length; const links = list(h?.links).length; const many = (x, one) => `${x} ${one}${x === 1 ? '' : 's'}`;
+  const name = `“${clip(s.title, 60)}”${when(s.start) ? ` of ${shortDay(s.start)}` : ''}`; const what = `${many(n, 'thing')} support should know${links ? ` and ${many(links, 'link')} from the chat` : ''}.`;
+  if (k?.ears?.left) return minutesHeard(k) ? `Listened to ${minutesHeard(k)} minutes of ${name} so far, the most important ones first: ${what}` : `Went through Zoom’s captions of ${name}: ${what}`;
+  return n ? `Went through ${name}: ${what}` : `Went through ${name}. There was nothing in it that support needs to know.`;
+}
 const inQuotes = (lines, n) => list(lines).slice(0, n).map((t) => `“${clip(t, 130)}”`).join(', ');
 export function notesOf(db, { now = Date.now() } = {}) {
   const out = [];
   const add = (n) => { const text = squash(n.text); if (text && !(n.campaign && db.campaign[n.campaign]?.hidden) && !(n.session && db.session[n.session]?.hidden)) out.push({ ...n, text, n: out.length }); };
   const campName = (id) => db.campaign[id]?.name || '';
+  // a webinar that is held again and again under the same name: 0 is its newest edition, 1 the one before
+  const series = new Map(); const turn = new Map();
+  for (const s of rows(db, 'session').filter((x) => x.status !== 'cancelled' && (db.heard[x.id] || db.script[x.id])).sort((a, b) => when(b.start) - when(a.start))) { const k = `${s.campaign || ''}|${squash(s.title).toLowerCase()}`; turn.set(s.id, series.get(k) || 0); series.set(k, turn.get(s.id) + 1); }
 
   for (const a of rows(db, 'answer')) {
     if (a.until && when(a.until) < now) continue;
@@ -156,7 +170,8 @@ export function notesOf(db, { now = Date.now() } = {}) {
   }
   for (const s of rows(db, 'session')) {
     if (s.status === 'cancelled') continue;
-    add({ key: `n:${s.id}`, type: 'calendar', origin: 'plan', campaign: s.campaign || '', title: `${s.title} ${campName(s.campaign)} ${sessionState(s, now) === 'done' ? 'date replay recording link' : 'date time schedule join link'}`, text: sessionLine(s, now), session: s.id, src: [`n:${s.id}`],
+    add({ key: `n:${s.id}`, type: 'calendar', origin: 'plan', campaign: s.campaign || '', title: `${s.title} ${campName(s.campaign)} ${sessionState(s, now) === 'done' ? 'date replay recording link' : 'date time schedule join link'}`, session: s.id, src: [`n:${s.id}`],
+      text: `${sessionLine(s, now)}${sessionState(s, now) === 'done' && !list(db.heard[s.id]?.points).length ? ' What was said in it isn’t in these notes yet.' : ''}`,
       near: when(s.start) ? 1 / (1 + Math.abs(when(s.start) - now) / (4 * DAY)) : 0, days: daysFrom(s.start, now) });
   }
   for (const c of rows(db, 'campaign')) {
@@ -193,8 +208,9 @@ export function notesOf(db, { now = Date.now() } = {}) {
   for (const h of rows(db, 'heard')) {
     const s = db.session[h.id];
     if (!s) continue;
-    const base = { origin: 'live', campaign: s.campaign || '', session: h.id, url: s.replay_url, when: s.start };
-    list(h.points).forEach((p, i) => add({ ...base, key: `h:${h.id}:${i}`, type: 'heard', title: `${s.title} ${p.k || ''}`, text: p.text, quote: p.said, at: p.t, src: [`h:${h.id}:${i}`], ...(p.sure === false ? { rough: true } : {}) }));
+    const base = { origin: 'live', campaign: s.campaign || '', session: h.id, url: s.replay_url, when: s.start, turn: turn.get(h.id) || 0 };
+    const k = db.script[h.id]; const guessed = k?.unclear && !minutesHeard(k); // only Zoom's captions, and those missed the Hindi
+    list(h.points).forEach((p, i) => add({ ...base, key: `h:${h.id}:${i}`, type: 'heard', title: `${s.title} ${p.k || ''}`, text: p.text, quote: p.said, at: p.t, src: [`h:${h.id}:${i}`], ...(p.sure === false || guessed ? { rough: true } : {}) }));
     // "what did Sir say yesterday?" is answered from the whole session, not from one point of it
     const main = bestPoints(h, 5).filter((p) => p.sure !== false); const about = list(h.about).map(squash).filter(Boolean);
     if (main.length || about.length) add({ ...base, key: `d:${h.id}`, type: 'digest', title: `${s.title} ${campName(s.campaign)} webinar session summary what was covered and told`, days: daysFrom(s.start, now), src: [],
@@ -203,8 +219,8 @@ export function notesOf(db, { now = Date.now() } = {}) {
   for (const k of rows(db, 'script')) {
     const s = db.session[k.id];
     if (!s) continue;
-    const base = { origin: 'live', campaign: s.campaign || '', session: k.id, url: s.replay_url, title: s.title, when: s.start };
-    list(k.passages).forEach((p) => add({ ...base, key: `s:${k.id}:${p.id}`, type: 'script', text: p.text, at: p.t0, src: [], ...(k.unclear && p.t0 >= (k.ears?.upTo || 0) ? { rough: true } : {}) }));
+    const base = { origin: 'live', campaign: s.campaign || '', session: k.id, url: s.replay_url, title: s.title, when: s.start, turn: turn.get(k.id) || 0 };
+    list(k.passages).forEach((p) => add({ ...base, key: `s:${k.id}:${p.id}`, type: 'script', text: p.text, at: p.t0, src: [], ...(k.unclear && !p.rec && p.t0 >= (k.ears?.upTo || 0) ? { rough: true } : {}) }));
     list(k.host).filter((m) => m.links?.length || m.text.length > 30).forEach((m, i) => add({ ...base, key: `m:${k.id}:${i}`, type: 'hostchat', title: `${s.title} posted in chat link`, text: m.text, at: m.t, src: [] }));
   }
   for (const t of list(db.pattern.all?.themes)) {

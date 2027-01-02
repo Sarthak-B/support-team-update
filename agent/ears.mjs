@@ -13,9 +13,9 @@ import { when } from '../core/records.mjs';
 
 const run = promisify(execFile);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const PIECE = 600; // ten minutes of sound per request, about 2 MB
-const MODELS = ['whisper-large-v3', 'whisper-large-v3-turbo']; // each has its own free limit: 2 hours of sound an hour, 8 a day
-export const AT_ONCE = 4.2 * 3600; // what one run can expect to get through
+export const PIECE = 600; // ten minutes of sound per request, about 2 MB
+const MODELS = ['whisper-large-v3', 'whisper-large-v3-turbo']; // each has its own free limit: half an hour of sound an hour, two hours a day
+export const ROOM = { free: 7, paid: 25 }; // pieces one run can expect to get through
 
 export const canListen = () => process.env.CAN_LISTEN === 'true' || !!(process.env.GROQ_API_KEY || '').trim();
 
@@ -36,7 +36,35 @@ export function soundFiles(m) {
     const k = f.recording_start || ''; const best = parts.get(k); const rank = (x) => (x.file_type === 'M4A' ? 0 : 1e13) + (x.file_size || 1e12);
     if (!best || rank(f) < rank(best)) parts.set(k, f);
   }
-  return [...parts.values()].map((f) => ({ url: f.download_url, size: f.file_size || 0, at: Math.max(0, ((when(f.recording_start) || t0) - t0) / 1000) })).sort((a, b) => a.at - b.at);
+  return [...parts.values()].map((f) => ({ url: f.download_url, size: f.file_size || 0, at: Math.max(0, ((when(f.recording_start) || t0) - t0) / 1000), secs: Math.max(0, (when(f.recording_end) - when(f.recording_start)) / 1000) || 0 })).sort((a, b) => a.at - b.at);
+}
+
+// A recording in pieces of ten minutes: which file, where in it, and when that was on the clock of the session
+export function piecesOf(m) {
+  return soundFiles(m).flatMap((f, i, all) => {
+    const secs = f.secs || ((all[i + 1]?.at || (m.duration || 0) * 60) - f.at); const n = Math.max(1, Math.round(secs / PIECE + 0.35));
+    return Array.from({ length: n }, (_, k) => ({ i, k, t0: f.at + k * PIECE, last: k === n - 1 }));
+  });
+}
+
+// How much a piece matters to support. Zoom's English captions lose the Hindi but keep the English words of an
+// offer, and the team posts its links while Sir makes it. Offers also come late in a webinar.
+const OFFER = /\b(free|bonus(es)?|offers?|pric(e|es|ing)|discount|coupon|code|rupees?|rs|thousand|lakhs?|hundred|pay|payment|buy|purchase|join(ing)?|enrol\w*|regist\w*|links?|access|months?|years?|lifetime|refund|guarantee|money|deadline|tonight|midnight|tomorrow|limited|seats?|eligib\w*|certificate|upgrade|plans?|credits?|tokens?|emi|gst|support|whatsapp|group|community|replay|recording)\b|[₹$%]|\d{3,}/gi;
+export function weigh(script, { t0 }, end = 0) {
+  const here = (t) => t >= t0 && t < t0 + PIECE; const sum = (xs, f) => (xs || []).reduce((n, x) => n + f(x), 0);
+  const words = sum(script.passages, (p) => (here(p.t0) ? (p.text.match(OFFER) || []).length : 0));
+  const chat = sum(script.host, (m) => (here(m.t) ? 1 + 4 * (m.links?.length || 0) : 0)) + sum(script.asked, (m) => (here(m.t) ? 0.2 : 0));
+  return (1 + words + chat) * (end && t0 > end * 0.45 ? 1.3 : 1);
+}
+
+// Which pieces get their turn in this run. Every recording has its three most important ones heard first, the newest
+// recording before the older ones; then three more of each; then the rest. So the offers of all of them are known early.
+export function plan(queue, room) {
+  const round = (n) => (n < 3 ? 0 : n < 6 ? 1 : 2);
+  return queue.flatMap((q) => {
+    const end = Math.max(0, ...q.pieces.map((p) => p.t0)); const left = q.pieces.filter((p) => !q.heard(p.t0)).map((p) => ({ p, w: weigh(q.script, p, end) })).sort((a, b) => b.w - a.w || a.p.t0 - b.p.t0);
+    return left.map(({ p }, n) => ({ q, p, n: n + q.pieces.length - left.length }));
+  }).sort((a, b) => round(a.n) - round(b.n) || when(b.q.start) - when(a.q.start) || a.n - b.n).slice(0, room);
 }
 
 async function ffmpegReady() {
@@ -47,19 +75,22 @@ async function ffmpegReady() {
   return have();
 }
 
-// Downloads the sound and cuts it into small pieces. `from` skips what was heard in an earlier run.
-export async function collectSound(m, token, dir, from = 0) {
+// Downloads the sound and cuts the wanted pieces out of it
+export async function collectSound(m, token, dir, want) {
   const files = soundFiles(m);
-  if (!files.length || files.some((f) => f.size > 4e9) || !(await ffmpegReady())) return [];
+  if (!want.length || files.some((f) => f.size > 4e9) || !(await ffmpegReady())) return [];
   fs.mkdirSync(dir, { recursive: true }); const out = [];
-  for (const [i, f] of files.entries()) {
+  for (const i of [...new Set(want.map((p) => p.i))]) {
     const whole = path.join(dir, `part${i}`);
-    const res = await fetch(f.url, { headers: { Authorization: `Bearer ${token}` }, redirect: 'follow' });
+    const res = await fetch(files[i].url, { headers: { Authorization: `Bearer ${token}` }, redirect: 'follow' });
     if (!res.ok || /text\/html/i.test(res.headers.get('content-type') || '')) throw Object.assign(new Error('The sound didn’t download from Zoom.'), { expected: true, kind: 'zoom-down', hint: 'The agent tries again by itself.' });
     await pipeline(Readable.fromWeb(res.body), fs.createWriteStream(whole));
-    await run('ffmpeg', ['-v', 'error', '-y', '-i', whole, '-vn', '-ac', '1', '-ar', '16000', '-c:a', 'libopus', '-b:a', '24k', '-f', 'segment', '-segment_time', String(PIECE), '-reset_timestamps', '1', path.join(dir, `p${i}-%04d.ogg`)], { timeout: 20 * 60000, maxBuffer: 1 << 24 });
+    for (const p of want.filter((x) => x.i === i)) {
+      const file = path.join(dir, `p${i}-${p.k}.ogg`); // the last one runs on to the end, in case Zoom's length was a little short
+      await run('ffmpeg', ['-v', 'error', '-y', '-ss', String(p.k * PIECE), '-t', String(p.last ? PIECE * 1.5 : PIECE), '-i', whole, '-vn', '-ac', '1', '-ar', '16000', '-c:a', 'libopus', '-b:a', '24k', file], { timeout: 10 * 60000, maxBuffer: 1 << 24 }).catch(() => {});
+      out.push({ file: fs.existsSync(file) && fs.statSync(file).size > 1500 ? file : '', t0: p.t0 }); // no file: the recording ended before this
+    }
     fs.rmSync(whole, { force: true });
-    fs.readdirSync(dir).filter((n) => n.startsWith(`p${i}-`)).sort().forEach((n, k) => { const t0 = f.at + k * PIECE; if (t0 + PIECE > from + 1) out.push({ file: path.join(dir, n), t0 }); else fs.rmSync(path.join(dir, n)); });
   }
   return out;
 }
@@ -78,6 +109,7 @@ export function realSpeech(segments) {
 
 const tired = new Map();
 async function write(piece, { key, prompt, log }) {
+  let refused = false;
   for (const model of MODELS) {
     for (let i = 0; i < 4 && (tired.get(model) || 0) < Date.now(); i++) {
       const form = new FormData();
@@ -91,22 +123,23 @@ async function write(piece, { key, prompt, log }) {
         if (wait <= 40000) { await sleep(wait + 500); continue; }
         tired.set(model, Date.now() + wait); log('Groq’s hourly limit for listening is reached'); break;
       }
-      if (res && res.status < 500) { log(`Groq refused the sound (${res.status})`); break; }
+      if (res && res.status < 500) { log(`Groq refused the sound (${res.status})`); if (res.status !== 401 && res.status !== 403) refused = true; break; }
       await sleep(2000 * (i + 1));
     }
   }
-  return null;
+  return refused ? 'refused' : null;
 }
 
-// Writes down piece after piece. Stops at the limit and says how far it got, so the next run can go on from there.
-export async function listen(pieces, { key = (process.env.GROQ_API_KEY || '').trim(), names = [], log = () => {} } = {}) {
-  const cues = []; let upTo = pieces[0]?.t0 || 0;
-  const prompt = `FlexiFunnels का वेबिनार, सौरभ भटनागर के साथ। फनल, बोनस, ऑफर, एजेंट, क्रेडिट, रीप्ले, लिंक, चैट। ${names.join(', ')}`.slice(0, 380);
+// Writes down piece after piece, in the order given. Stops at the limit; the next run takes what is left.
+export async function listen(pieces, { key = (process.env.GROQ_API_KEY || '').trim(), log = () => {} } = {}) {
+  const done = [];
   for (const p of pieces) {
-    const got = key ? await write(p, { key, prompt, log }) : null;
-    if (!got) return { cues, upTo, left: true };
-    cues.push(...got.map((c) => ({ t0: c.t0 + p.t0, t1: c.t1 + p.t0, who: '', text: redact(c.text) })));
-    upTo = p.t0 + PIECE; fs.rmSync(p.file, { force: true });
+    const prompt = `FlexiFunnels का वेबिनार, सौरभ भटनागर के साथ। फनल, बोनस, ऑफर, एजेंट, क्रेडिट, रीप्ले, लिंक, चैट। ${(p.names || []).join(', ')}`.slice(0, 380);
+    const got = !p.file ? [] : key ? await write(p, { key, prompt, log }) : null;
+    if (!got) return { done, tired: true };
+    if (got === 'refused') { done.push({ ...p, cues: [], refused: true }); continue; } // Groq can't use it: Zoom's words stay, and it isn't sent again and again
+    done.push({ ...p, cues: got.map((c) => ({ t0: c.t0 + p.t0, t1: c.t1 + p.t0, who: '', text: redact(c.text) })) });
+    if (p.file) fs.rmSync(p.file, { force: true });
   }
-  return { cues, upTo, left: false };
+  return { done, tired: false };
 }

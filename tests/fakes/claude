@@ -1,10 +1,12 @@
 #!/usr/bin/env node
 // Stands in for the Claude CLI in tests: answers from the text it was given, in the JSON shape it was asked for.
+import fs from 'node:fs';
 const a = process.argv.slice(2);
 const shape = JSON.parse(a[a.indexOf('--json-schema') + 1]);
 const mode = process.env.HOME?.includes('claude-limit') ? 'limit' : '';
 let p = '';
 process.stdin.on('data', (d) => { p += d; }).on('end', () => {
+  const seen = `${process.env.HOME}/asked.log`; if (fs.existsSync(seen)) fs.appendFileSync(seen, `${JSON.stringify(p)}\n`); // so a test can see what was asked
   const say = (o) => process.stdout.write(JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: '', structured_output: o }));
   if (mode === 'limit') return process.stdout.write(JSON.stringify({ type: 'result', is_error: true, result: 'You have hit your session limit' }));
   if (a[a.indexOf('--tools') + 1] !== '') return process.stdout.write(JSON.stringify({ is_error: true, result: 'tools must be off' }));

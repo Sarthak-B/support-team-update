@@ -84,7 +84,7 @@ export const HEARD_SHAPE = obj({
   points: arr(obj({ t: str, k: { type: 'string', enum: FACT_KINDS }, text: str, said: str, sure: { type: 'boolean' } })),
   about: str,
 });
-export const heardPrompt = ({ title, part, parts, text, chat }) => `Session: ${title}${parts > 1 ? ` (part ${part} of ${parts})` : ''}
+export const heardPrompt = ({ title, part, parts, from = '', text, chat }) => `Session: ${title}${parts > 1 ? ` (part ${part} of ${parts})` : ''}${from ? `. This is a piece from the middle of it, starting at ${from}.` : ''}
 
 Captions
 """

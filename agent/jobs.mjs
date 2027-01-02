@@ -5,13 +5,13 @@
 import path from 'node:path';
 import { newId } from '../core/crypto.mjs';
 import * as P from '../core/prompts.mjs';
-import { rows, when, DAY, matchSession, campaignState, notesOf, noteLine, shortDay, showDate, showTime } from '../core/records.mjs';
+import { rows, when, DAY, matchSession, campaignState, notesOf, noteLine, sessionNews, showDate, showTime } from '../core/records.mjs';
 import { clip, clock, detectLang, likeness, squash, tokensOf } from '../core/text.mjs';
 import { redact, passages, parsePlainTranscript } from '../core/captions.mjs';
 import { Finder } from '../core/search.mjs';
 import { withBrowser, readPage, pageText, PageError, textHash } from './page.mjs';
 import { zoomReady, zoomToken, zoomHosts, recordings, wanted, captionsPending, fetchScript, ZoomError } from './zoom.mjs';
-import { AT_ONCE, canListen, collectSound, listen, needsEars, soundFiles } from './ears.mjs';
+import { ROOM, canListen, collectSound, listen, needsEars, piecesOf, plan, soundFiles } from './ears.mjs';
 import { buildBrief, applyBrief } from './brief.mjs';
 
 const WORK = process.env.WORK_DIR || '.work';
@@ -157,40 +157,78 @@ export function voiceprint(script) {
 }
 export const sameVoice = (a, b) => (a?.length && b?.length ? a.filter((x, i) => x === b[i]).length / a.length : 0);
 
-export async function hear(ctx, sid) {
+// A recording the agent listens to itself comes in pieces of ten minutes, the most important ones first.
+//   ears: all (when each piece starts), heard (those written down so far), left (more to come)
+//   passages that came from the recording have rec; the others are still Zoom's captions
+const piecewise = (k) => list(k?.ears?.heard).length > 0;
+const pieceOf = (k, t) => [...list(k.ears?.all)].reverse().find((t0) => t0 <= t) ?? 0;
+
+// The same point said twice is one point
+function tidy(all) {
+  const points = [];
+  for (const x of [...all].sort((a, b) => a.t - b.t)) {
+    const twin = points.find((y) => y.k === x.k && likeness(y.text, x.text) > 0.82);
+    if (twin) { twin.again = (twin.again || 0) + 1; continue; }
+    points.push({ ...x });
+  }
+  return points.slice(0, 200);
+}
+
+// The AI goes through some of what was said, together with what the team posted in the chat meanwhile
+async function goThrough(ctx, s, script, said, from = 0) {
+  const marks = said.map((p) => ({ p, line: `[${clock(p.t0)}] ${p.text}` })); const at = new Map(marks.map((m) => [m.line, m.p])); const { ai } = ctx;
+  return ai.over(marks.map((m) => m.line), async (lines, part, n) => {
+    const t0 = part === 1 ? from : at.get(lines[0])?.t0 ?? from;
+    const t1 = at.get(lines.at(-1))?.t1 ?? t0 + 600;
+    const chat = list(script.host).filter((m) => m.t >= t0 - 30 && m.t <= t1 + 60).map((m) => `[${clock(m.t)}] ${clip(m.text.replace(/\n/g, ' '), 260)}`).join('\n');
+    const r = await ai.json({ system: P.HEARD_SYSTEM, prompt: P.heardPrompt({ title: s.title, part, parts: n, from: from > 0 ? clock(t0) : '', text: lines.join('\n'), chat: ai.claude ? chat : clip(chat, 2400) }), shape: P.HEARD_SHAPE, maxOut: 2400 });
+    return { about: squash(r.about), points: list(r.points).map((x) => ({ t: Math.min(Math.max(sec(x.t), t0), t1), k: x.k || 'other', text: clip(x.text, 420), said: clip(x.said || '', 200), sure: x.sure !== false })).filter((x) => x.text) };
+  }, { room: ai.claude ? 45000 : 3700 }); // ten minutes of Hindi fit in one request
+}
+
+export async function hear(ctx, sid, { again = false } = {}) {
   const { store, ai, log } = ctx; const { db } = store;
   const s = db.session[sid]; const script = db.script[sid];
   if (!s || !script) return null;
-  if (script.print?.length) {
-    const twin = rows(db, 'script').find((o) => o.id !== sid && db.heard[o.id]?.ai && sameVoice(o.print, script.print) > 0.62);
+  if (script.print?.length && !script.ears?.left && !(again && db.heard[sid])) { // asked to go through it again: then it really does
+    const twin = rows(db, 'script').find((o) => o.id !== sid && db.heard[o.id]?.ai && !o.ears?.left && sameVoice(o.print, script.print) > 0.62);
     if (twin) {
       await store.put('heard', sid, { ...db.heard[twin.id], id: sid, made_at: nowIso(), same_as: twin.id, asked: await groupAsked(ctx, s, script) });
       log('Same recording as an earlier session: its notes were reused');
       return db.heard[sid];
     }
   }
-  const marks = list(script.passages).map((p) => ({ p, line: `[${clock(p.t0)}] ${p.text}` }));
-  const at = new Map(marks.map((m) => [m.line, m.p]));
-  const parts = await ai.over(marks.map((m) => m.line), async (lines, part, n) => {
-    const t0 = part === 1 ? 0 : at.get(lines[0])?.t0 ?? 0;
-    const t1 = at.get(lines.at(-1))?.t1 ?? t0 + 600;
-    const chat = list(script.host).filter((m) => m.t >= t0 - 30 && m.t <= t1 + 60).map((m) => `[${clock(m.t)}] ${clip(m.text.replace(/\n/g, ' '), 260)}`).join('\n');
-    const r = await ai.json({ system: P.HEARD_SYSTEM, prompt: P.heardPrompt({ title: s.title, part, parts: n, text: lines.join('\n'), chat: ai.claude ? chat : clip(chat, 2400) }), shape: P.HEARD_SHAPE, maxOut: 2400 });
-    return { about: squash(r.about), points: list(r.points).map((x) => ({ t: Math.min(Math.max(sec(x.t), t0), t1), k: x.k || 'other', text: clip(x.text, 420), said: clip(x.said || '', 200), sure: x.sure !== false })).filter((x) => x.text) };
-  }, { room: ai.claude ? 45000 : 3000 });
-  const points = [];
-  for (const x of parts.flatMap((p) => p.points).sort((a, b) => a.t - b.t)) {
-    const twin = points.find((y) => y.k === x.k && likeness(y.text, x.text) > 0.82);
-    if (twin) { twin.again = (twin.again || 0) + 1; continue; }
-    points.push(x);
+  const was = again ? null : db.heard[sid]; const bits = piecewise(script);
+  const read = bits ? [...list(was && (was.read || script.ears.first))] : []; const todo = bits ? script.ears.heard.filter((t0) => !read.includes(t0)) : [];
+  if (bits && !todo.length) return was;
+  let points = bits ? list(was?.points) : []; const about = new Map(bits ? list(was?.parts) : []); let did = 0; let trouble = null;
+  // Claude takes all new pieces at once. Groq's limits are small, so there it is one by one, and what is done is kept.
+  for (const group of !bits ? [null] : ai.claude ? [todo] : todo.map((t0) => [t0])) {
+    try {
+      const said = group ? list(script.passages).filter((p) => p.rec && group.includes(pieceOf(script, p.t0))) : list(script.passages);
+      const parts = said.length ? await goThrough(ctx, s, script, said, group ? group[0] : 0) : [];
+      if (group) { points = points.filter((p) => !group.includes(pieceOf(script, p.t))); read.push(...group); } // what Zoom's captions had made of these minutes goes
+      points = tidy([...points, ...parts.flatMap((p) => p.points)]); about.set(group ? group[0] : 0, parts.map((p) => p.about).filter(Boolean).join(' ')); did++;
+    } catch (e) { if (!did) throw e; trouble = e; break; }
   }
-  log(`${points.length} points from ${marks.length} passages`);
+  if (trouble) ctx.aiProblem = problem(trouble);
+  log(`${points.length} points so far`);
   const heard = {
-    id: sid, made_at: nowIso(), ai: ai.name, about: parts.map((p) => p.about).filter(Boolean), points: points.slice(0, 200), links: chatLinks(script), asked: await groupAsked(ctx, s, script),
+    id: sid, made_at: nowIso(), ai: ai.name, about: [...about].sort((a, b) => a[0] - b[0]).map(([, t]) => t).filter(Boolean), points, links: chatLinks(script), asked: list(was?.asked).length ? was.asked : await groupAsked(ctx, s, script),
+    ...(bits ? { read: read.sort((a, b) => a - b), parts: [...about] } : {}),
     stats: { minutes: Math.round((list(script.passages).at(-1)?.t1 || 0) / 60), chat: list(script.host).length, asked: list(script.asked).length },
   };
   await store.put('heard', sid, heard);
   return heard;
+}
+
+// Sessions with something in them that no AI has gone through yet, newest first
+export function unread(db) {
+  return rows(db, 'script').filter((k) => {
+    const s = db.session[k.id]; const h = db.heard[k.id]; if (!s || s.hidden) return false;
+    if (piecewise(k)) { const read = list(h && (h.read || k.ears.first)); return k.ears.heard.some((t0) => !read.includes(t0)); }
+    return !h && !k.ears?.left && !!(k.passages?.length || k.host?.length); // garbled captions wait while the recording itself can still be listened to
+  }).sort((a, b) => when(db.session[b.id].start) - when(db.session[a.id].start)).map((k) => k.id);
 }
 
 const chatLinks = (script) => {
@@ -212,14 +250,18 @@ async function groupAsked(ctx, s, script) {
   } catch { return plain; }
 }
 
-async function understandSessions(ctx, ids) {
-  const report = []; const touched = new Set();
+const BEGAN = Date.now();
+async function understandSessions(ctx, ids, opts) {
+  const report = []; const touched = new Set(); const { store } = ctx; const { db } = store;
   for (const id of ids) {
-    const s = ctx.store.db.session[id];
-    if (!s) continue;
+    const s = db.session[id];
+    if (!s || (report.length && Date.now() - BEGAN > 30 * 60000)) continue; // the rest gets its turn in the next run
     try {
-      const h = ctx.ai.ready ? await hear(ctx, id) : null;
-      if (h && !h.same_as && !ctx.store.db.script[id].ears?.left) await tell(ctx.store, s.campaign, `Went through “${clip(s.title, 60)}” of ${shortDay(s.start)}: ${count(h.points.length, 'thing')} support should know${h.links.length ? ` and ${count(h.links.length, 'link')} from the chat` : ''}.`, { session: id });
+      const h = ctx.ai.ready ? await hear(ctx, id, opts) : null; const more = !!db.script[id]?.ears?.left;
+      if (h && !h.same_as) {
+        const line = rows(db, 'update').find((u) => u.kind === 'agent' && u.session === id);
+        if (h.points.length || !more) await tell(store, s.campaign, sessionNews(db, id), { session: id, ...(line && more ? { at: line.at } : {}) }); // news the first time and at the end, renewed quietly in between
+      }
       if (s.campaign) touched.add(s.campaign);
       report.push({ id, title: s.title, points: h?.points.length || 0 });
     } catch (e) { ctx.aiProblem = problem(e); ctx.log(`A session wasn't finished: ${e.kind || e.name}`); report.push({ id, title: s.title, ...problem(e) }); }
@@ -241,7 +283,7 @@ export function guessCampaign(db, topic, start) {
   return top >= 0.5 ? best : '';
 }
 
-async function collectZoom(ctx, { days }) {
+async function collectZoom(ctx, { days, count: only = false }) {
   const { store, log } = ctx; const { db } = store; const z = store.settings.zoom || {};
   const token = await zoomToken();
   const hosts = String(z.hosts || '').split(/[\s,]+/).filter((h) => h.includes('@'));
@@ -253,43 +295,44 @@ async function collectZoom(ctx, { days }) {
       problems.push(problem(e));
     }
   }
+  if (only) return { accounts: names.length, webinars: found.length };
   found.sort((a, b) => when(b.start_time) - when(a.start_time));
   const done = new Set(rows(db, 'session').filter((s) => s.zoom?.uuid && (s.has?.captions || s.no_captions)).map((s) => s.zoom.uuid));
   const fresh = found.filter((m) => !done.has(m.uuid));
-  const ears = canListen() && z.ears !== 'never'; const items = []; let waiting = 0; let sound = 0;
-  // the sound of a recording, if there is room for it in this run
-  const hearIt = async (m, from = 0) => {
-    const secs = Math.max(0, (m.duration || 0) * 60 - from);
-    if (!ears || (sound && sound + secs > AT_ONCE)) return [];
-    try { const p = await collectSound(m, token, path.join(WORK, 'sound', String(items.length)), from); if (p.length) sound += secs; return p; } catch (e) { log(`The sound of a recording couldn't be used: ${e.kind || e.name}`); return []; }
-  };
+  const ears = canListen() && z.ears !== 'never'; const items = []; const queue = []; let waiting = 0;
   for (const m of fresh) {
-    if (items.length >= 4) break;
+    if (items.length >= 12) break;
     if (captionsPending(m, ears)) { waiting++; continue; }
     const { cues, ...script } = await fetchScript(m, token, store.settings.team_names);
     const it = { uuid: m.uuid, zid: String(m.id || ''), topic: m.topic, start: m.start_time, minutes: m.duration, share: m.share_url || '', host: m.host, script, unclear: needsEars(cues, z.ears || 'auto', m.duration || 0) && soundFiles(m).length > 0 };
     if (it.unclear) {
       const print = voiceprint(script); // a recorded webinar that is played again was listened to before
       it.twin = rows(db, 'script').find((o) => o.source === 'recording' && !o.ears?.left && sameVoice(o.print, print) > 0.62)?.id || '';
-      if (!it.twin) it.sound = await hearIt(m);
+      if (ears && !it.twin) queue.push({ m, uuid: m.uuid, start: m.start_time, script, pieces: piecesOf(m), heard: () => false });
     }
     items.push(it);
   }
-  for (const k of rows(db, 'script').filter((x) => x.ears?.left).sort((a, b) => when(db.session[b.id]?.start) - when(db.session[a.id]?.start))) {
-    const m = found.find((x) => x.uuid === db.session[k.id]?.zoom?.uuid);
-    if (!m) { await store.put('script', k.id, { ...k, ears: { ...k.ears, left: false } }); continue; } // Zoom no longer lists it
-    if (Date.now() - when(k.ears.since) > 30 * 3600000) { await store.put('script', k.id, { ...k, ears: { ...k.ears, left: false } }); continue; } // it can't be heard; Zoom's captions will have to do
-    const more = await hearIt(m, k.ears.upTo || 0);
-    if (more.length) items.push({ more: k.id, sound: more });
+  for (const k of rows(db, 'script').filter((x) => x.ears?.left)) {
+    const m = found.find((x) => x.uuid === db.session[k.id]?.zoom?.uuid); const some = piecewise(k) || k.ears.upTo > 0;
+    // Zoom no longer lists it, or it couldn't be listened to for too long: Zoom's captions will have to do
+    if (!m || Date.now() - when(k.ears.since) > (some ? 6 * DAY : 30 * 3600000)) { await store.put('script', k.id, { ...k, ears: { ...k.ears, left: false } }); continue; }
+    if (ears) queue.push({ m, id: k.id, start: m.start_time, script: k, pieces: piecesOf(m), heard: (t0) => list(k.ears.heard).includes(t0) || t0 < (k.ears.upTo || 0) });
   }
-  log(`Zoom: ${names.length} accounts, ${found.length} webinars, ${items.filter((i) => !i.more).length} new, ${waiting} waiting for captions, ${Math.round(sound / 60)} minutes to listen to`);
-  return { items, accounts: names.length, webinars: found.length, waiting, left: Math.max(0, fresh.length - items.filter((i) => !i.more).length - waiting), problems };
+  const slow = db.job.watch?.result?.sound?.slow; const chosen = plan(queue, slow ? ROOM.free : ROOM.paid); const sound = [];
+  for (const [n, q] of queue.entries()) {
+    const want = chosen.filter((c) => c.q === q).map((c) => c.p); if (!want.length) continue;
+    try {
+      for (const f of await collectSound(q.m, token, path.join(WORK, 'sound', String(n)), want)) sound.push({ ...f, id: q.id, uuid: q.uuid, all: q.pieces.map((p) => p.t0), turn: chosen.findIndex((c) => c.q === q && c.p.t0 === f.t0) });
+    } catch (e) { log(`The sound of a recording couldn't be used: ${e.kind || e.name}`); }
+  }
+  sound.sort((a, b) => a.turn - b.turn);
+  log(`Zoom: ${names.length} accounts, ${found.length} webinars, ${items.length} new, ${waiting} waiting for captions, ${queue.length} to listen to, ${sound.length * 10} minutes of them now`);
+  return { items, sound, accounts: names.length, webinars: found.length, waiting, left: Math.max(0, fresh.length - items.length - waiting), problems };
 }
 
 async function placeRecordings(ctx, items) {
-  const { store } = ctx; const { db } = store; const ids = [];
+  const { store } = ctx; const { db } = store; const placed = new Map();
   for (const it of items) {
-    if (it.more) { if (await hearSound(ctx, it.more, it.sound)) ids.push(it.more); continue; }
     const was = matchSession(rows(db, 'session'), { start: it.start, topic: it.topic, uuid: it.uuid });
     const id = was?.id || `z-${newId(8)}`;
     const any = it.script.passages.length || it.script.host.length;
@@ -299,27 +342,38 @@ async function placeRecordings(ctx, items) {
       has: { captions: !!it.script.passages.length, chat: !!(it.script.host.length || it.script.asked.length) }, ...(it.script.passages.length ? {} : { no_captions: true }),
     });
     const twin = it.twin && db.script[it.twin];
-    const script = { id, ...it.script, print: voiceprint(it.script), ...(twin ? { passages: twin.passages, source: 'recording' } : it.unclear ? { unclear: true, ears: { upTo: 0, left: canListen() && ctx.store.settings.zoom?.ears !== 'never', since: nowIso() } } : {}) };
-    if (any || it.unclear) { await store.put('script', id, script); ids.push(id); }
-    if (it.sound?.length) await hearSound(ctx, id, it.sound);
+    const script = { id, ...it.script, print: voiceprint(it.script), ...(twin ? { passages: twin.passages, source: 'recording' } : it.unclear ? { unclear: true, ears: { left: canListen() && ctx.store.settings.zoom?.ears !== 'never', since: nowIso() } } : {}) };
+    if (any || it.unclear) await store.put('script', id, script);
+    placed.set(it.uuid, id);
   }
-  return ids.filter((id) => worthReading(db.script[id]));
+  return placed;
 }
-// Garbled captions aren't read while the agent can still listen to the recording itself
-const worthReading = (k) => !!(k.passages?.length || k.host?.length) && !(k.ears?.left && !k.ears.upTo);
 
-// Writes down the recording itself, and puts that in place of captions that couldn't follow the Hindi
-async function hearSound(ctx, id, sound) {
-  const { store, log } = ctx; const { db } = store; const k = db.script[id]; const s = db.session[id]; const b = db.brief[s?.campaign] || {};
-  const r = await listen(sound, { log, names: [db.campaign[s?.campaign]?.name, ...list(b.offers).map((o) => o.name), ...list(b.bonuses).map((o) => o.name)].filter(Boolean).slice(0, 10) });
-  if (!r.cues.length) { if (!r.left) await store.put('script', id, { ...k, ears: { ...k.ears, upTo: r.upTo, left: false } }); return false; }
-  const from = k.ears?.upTo || 0; const before = k.source === 'recording' || k.ears?.part ? k.passages.filter((p) => p.t0 < from) : [];
-  const rest = r.left ? (k.zoom_words || k.passages).filter((p) => p.t0 >= r.upTo) : []; // Zoom's own words until the rest has been heard
-  const all = [...before, ...passages(r.cues), ...rest].map((p, i) => ({ ...p, id: i }));
-  await store.put('script', id, { ...k, passages: all, source: r.left ? k.source : 'recording', unclear: r.left, ears: { ...k.ears, upTo: r.upTo, left: r.left, part: r.left }, zoom_words: r.left ? k.zoom_words || k.passages : undefined, print: k.print?.length ? k.print : voiceprint({ passages: all }) });
-  await store.put('session', id, { ...s, has: { ...s.has, captions: true }, no_captions: undefined });
-  log(`Listened up to ${clock(r.upTo)}${r.left ? ', the rest follows' : ''}`);
-  return true;
+// Listens to the chosen pieces, and puts what was really said in place of captions that couldn't follow the Hindi
+async function listenTo(ctx, sound, placed) {
+  const { store, log } = ctx; const { db } = store;
+  const names = (id) => { const c = db.session[id]?.campaign; const b = db.brief[c] || {}; return [db.campaign[c]?.name, ...list(b.offers).map((o) => o.name), ...list(b.bonuses).map((o) => o.name)].filter(Boolean).slice(0, 10); };
+  const todo = sound.map((p) => ({ ...p, id: p.id || placed.get(p.uuid) })).filter((p) => db.script[p.id]).map((p) => ({ ...p, names: names(p.id) }));
+  if (!todo.length) return null;
+  const { done, tired } = await listen(todo, { log });
+  for (const id of new Set(done.map((p) => p.id))) {
+    const k = db.script[id]; const s = db.session[id]; const got = done.filter((p) => p.id === id); const { all } = got[0];
+    const { upTo = 0, part, ...ears } = k.ears; const first = ears.first || all.filter((t0) => t0 < upTo); // the first version of the agent listened from the start on
+    const heard = [...new Set([...list(ears.heard), ...first, ...got.map((p) => p.t0)])].sort((a, b) => a - b); const now = { ...k, ears: { ...ears, first, all, heard, left: heard.length < all.length } };
+    const kept = list(k.passages).map((p) => (p.t0 < upTo ? { ...p, rec: true } : p)).filter((p) => p.rec || !heard.includes(pieceOf(now, p.t0)) || got.some((g) => g.refused && g.t0 === pieceOf(now, p.t0)));
+    const all2 = [...kept, ...got.flatMap((p) => passages(p.cues).map((x) => ({ ...x, rec: true })))].sort((a, b) => a.t0 - b.t0).map((p, i) => ({ ...p, id: i }));
+    await store.put('script', id, { ...now, passages: all2, zoom_words: undefined, ...(now.ears.left ? {} : { source: 'recording', unclear: false }), print: k.print?.length ? k.print : voiceprint({ passages: all2 }) });
+    if (!s.has?.captions || s.no_captions) await store.put('session', id, { ...s, has: { ...s.has, captions: true }, no_captions: undefined });
+  }
+  log(`Listened to ${done.length * 10} minutes${tired ? '. Groq’s limit is reached, the rest follows' : ''}`);
+  return { minutes: done.length * 10, tired };
+}
+
+// How many sessions the AI goes through in one run. Groq's free limits are shared with the replies, so there it is fewer.
+function turn(ctx, ids) {
+  let room = ctx.ai.claude ? 60 : 16; const { db } = ctx.store;
+  const cost = (id) => { const k = db.script[id]; return piecewise(k) ? k.ears.heard.length - list(db.heard[id] && (db.heard[id].read || k.ears.first)).length : Math.ceil(list(k.passages).reduce((n, p) => n + tokensOf(p.text), 0) / (ctx.ai.claude ? 9000 : 2800)) || 1; };
+  return ids.filter((id, i) => { const c = cost(id); if (i && c > room) return false; room -= c; return true; });
 }
 
 // ---------------------------------------------------------------- the jobs
@@ -343,7 +397,7 @@ export const JOBS = {
       await ctx.store.put('script', job.id, sc);
       return {};
     },
-    async understand(ctx, job, s) { s.report = await understandSessions(ctx, [job.id]); },
+    async understand(ctx, job, s) { s.report = await understandSessions(ctx, [job.id], { again: true }); },
   },
 
   // every half hour: new recordings, and pages that changed
@@ -358,18 +412,18 @@ export const JOBS = {
       return s;
     },
     async understand(ctx, job, s) {
-      const ids = s.zoom?.items.length ? await placeRecordings(ctx, s.zoom.items) : [];
-      // captions that arrived while the AI was at its limit get their turn now
-      if (ctx.ai.ready) for (const k of rows(ctx.store.db, 'script')) if (ids.length < 5 && !ids.includes(k.id) && k.passages?.length && worthReading(k) && ctx.store.db.session[k.id] && !ctx.store.db.heard[k.id]) ids.push(k.id);
-      const heard = await understandSessions(ctx, ids);
+      const placed = await placeRecordings(ctx, s.zoom?.items || []);
+      const sound = await listenTo(ctx, s.zoom?.sound || [], placed);
+      // whatever nobody has gone through yet, also from earlier runs when the AI was at its limit
+      const heard = await understandSessions(ctx, ctx.ai.ready ? turn(ctx, unread(ctx.store.db)) : []);
       // unchanged pages only get a new "last read" time once a day; no AI, no noise
       const pages = await understandPages(ctx, s.pages.filter((p) => p.error || ctx.store.db.read[p.id]?.hash !== p.read.hash || !ctx.store.db.read[p.id]?.ai));
       for (const p of s.pages) { const r = ctx.store.db.read[p.id]; if (!p.error && r && r.hash === p.read.hash) await ctx.store.put('read', p.id, { ...r, read_at: p.read.read_at, problem: undefined }); }
       const behind = ctx.ai.ready ? outdated(ctx.store.db).slice(0, 3) : []; for (const cid of behind) await rebrief(ctx, cid);
-      s.quiet = !heard.length && !pages.length && !s.zoomProblem && !s.pages.length && !behind.length;
+      s.quiet = !heard.length && !pages.length && !s.zoomProblem && !s.pages.length && !behind.length && !sound;
       s.report = [...heard, ...pages];
-      s.result = { zoom: s.zoom ? { accounts: s.zoom.accounts, webinars: s.zoom.webinars, added: ids.length, waiting: s.zoom.waiting, left: s.zoom.left } : null, zoom_problem: s.zoomProblem || null };
-      if (s.zoom) s.zoom.items = [];
+      s.result = { zoom: s.zoom ? { accounts: s.zoom.accounts, webinars: s.zoom.webinars, added: placed.size, waiting: s.zoom.waiting, left: s.zoom.left } : null, zoom_problem: s.zoomProblem || null, sound: { minutes: sound?.minutes || 0, slow: sound ? sound.tired : !!ctx.store.db.job.watch?.result?.sound?.slow } };
+      if (s.zoom) { s.zoom.items = []; s.zoom.sound = []; }
     },
   },
 
@@ -409,7 +463,7 @@ export const JOBS = {
   check: {
     async collect(ctx) {
       const out = { zoom: zoomReady() ? null : { ok: false, message: 'Not connected' } };
-      if (!out.zoom) { try { const r = await collectZoom({ ...ctx, log: () => {} }, { days: 30 }); out.zoom = { ok: true, message: `${r.accounts} ${r.accounts === 1 ? 'account' : 'accounts'}, ${r.webinars} webinar recordings in the last 30 days` }; } catch (e) { out.zoom = { ok: false, ...problem(e) }; } }
+      if (!out.zoom) { try { const r = await collectZoom({ ...ctx, log: () => {} }, { days: 30, count: true }); out.zoom = { ok: true, message: `${r.accounts} ${r.accounts === 1 ? 'account' : 'accounts'}, ${r.webinars} webinar recordings in the last 30 days` }; } catch (e) { out.zoom = { ok: false, ...problem(e) }; } }
       return { check: out };
     },
     async understand(ctx, job, s) {

@@ -36,7 +36,10 @@ One of the two is enough to start. Both is best.
 **Groq** writes the instant replies and listens to recordings.
 
 1. Create a free key at [console.groq.com/keys](https://console.groq.com/keys) and paste it.
-2. The free plan covers about 100 to 150 replies a day. When it runs out, the desk shows the matching notes and offers Claude instead. For more, switch the same Groq account to its paid plan.
+2. The free plan covers about 100 to 150 replies a day. When it runs out, the desk shows the matching notes and offers Claude instead.
+3. It also listens to up to 4 hours of recordings a day, one hour at a time. The newest webinar and the parts with offers come first, and the rest follows by itself.
+
+For more of both, switch the same Groq account to its paid plan.
 
 **Claude** reads pages and sessions, and checks hard questions.
 
@@ -83,6 +86,7 @@ Open Admin and press **Check them all**. Each connection answers with a tick, or
 | No new webinars | Admin, **Check them all**. Check the Zoom settings in step 5 were on before the webinar. |
 | A session is missing | Only webinars longer than 20 minutes are read. For a Zoom meeting, add its name under "Also take meetings called" in Admin. |
 | Captions look like nonsense | Zoom's captions are English by default. With Groq connected, the agent listens to the recording instead. |
+| "Waiting to be listened to" | Groq's free plan allows one hour of sound at a time and 4 hours a day. The agent goes on by itself. |
 | The team posts links in chat but they don't show | Add the name they use in Zoom under "Names the team uses in Zoom chat" in Admin. |
 | "Claude's plan is at its limit" | Groq takes over by itself. It goes back to Claude later. |
 | Someone left the team | Admin, GitHub: save a new key and passcode together, then delete the old key on GitHub. |

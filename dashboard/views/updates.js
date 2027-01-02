@@ -2,7 +2,7 @@
 import { h, icon, raw, when as show, toast, linkify } from '../lib/dom.js';
 import { desk, newIdSafe, save, stamp, local, activeJobs } from '../lib/desk.js';
 import { uses } from '../lib/answer.js';
-import { bestPoints, shortDay, when } from '../../core/records.mjs';
+import { bestPoints, inLine, sessionNews, when } from '../../core/records.mjs';
 import { clip, squash } from '../../core/text.mjs';
 import { ago, campaignName, campaignOptions, empty, hasAi, inUse, list, notSaved, pick, plural, progress } from './parts.js';
 import { diff } from './campaigns.js';
@@ -22,8 +22,8 @@ function stock() {
 
 // One line of news, what is in it, and that the AI has it
 function item(u, used, newest) {
-  const s = desk.db.session[u.session]; const heard = desk.db.heard[u.session]; const n = list(heard?.points).length; const links = list(heard?.links).length;
-  const text = s && n ? `Went through “${clip(s.title, 70)}”${when(s.start) ? ` of ${shortDay(s.start)}` : ''}: ${plural(n, 'thing')} support should know${links ? ` and ${plural(links, 'link')} from the chat` : ''}.` : u.text;
+  const s = desk.db.session[u.session]; const heard = desk.db.heard[u.session]; const n = list(heard?.points).length;
+  const text = s && n ? sessionNews(desk.db, u.session) : u.text;
   const key = s ? `s:${u.session}` : u.page && !u.changed ? `p:${u.page}` : `u:${u.id}`;
   const inNotes = s ? n > 0 : u.changed ? newest.get(u.page) === u : true;
   return h`<li data-key="up-${u.id}"><span class="face">${u.kind === 'agent' ? icon('agent') : (u.by || '?')[0].toUpperCase()}</span><div><div class="line"><b>${u.by}</b><span class="soft small">${ago(u.at)}</span>${show(campaignName(u.campaign), () => h`<button type="button" class="btn sm quiet flush" data-do="go" data-view="campaigns" data-id="${u.campaign}">${clip(campaignName(u.campaign), 40)}</button>`)}</div>
@@ -35,14 +35,14 @@ function item(u, used, newest) {
 }
 
 export function view() {
-  const us = all(); const jobs = activeJobs().filter((j) => j.kind !== 'ask'); const known = stock(); const used = uses();
+  const us = all(); const jobs = activeJobs().filter((j) => j.kind !== 'ask'); const known = stock(); const used = uses(); const line = inLine(desk.db).length;
   const recent = pick('job', (j) => j.status === 'failed' && Date.now() - when(j.ended_at) < 86400000 && j.kind !== 'ask');
   const newest = new Map(); for (const u of us) if (u.changed && !newest.has(u.page)) newest.set(u.page, u);
   return h`<div class="head"><div><h1>Updates</h1><p>What the team posts and what the agent finds. The AI uses all of it in its replies by itself, from the moment it’s here.</p></div></div>
   <form class="composer" data-do="post"><label class="sr" for="up-text">Update</label><textarea id="up-text" name="text" rows="3" placeholder="Tell support what’s new: a changed offer, a new bonus, a delay"></textarea><div class="line"><select name="campaign" style="flex:1;min-width:180px;width:auto" aria-label="Campaign">${campaignOptions('', 'About everything')}</select><button class="btn go">Post update</button></div></form>
   ${show(jobs.length, () => h`<div style="display:grid;gap:10px;margin-bottom:22px">${jobs.map(progress)}</div>`)}
   ${recent.map((j) => h`<p class="banner bad">${icon('warn')}<span><b>${j.what || 'A check'} didn’t work.</b> ${j.error?.message || ''} ${j.error?.hint || ''}</span></p>`)}
-  ${show(known && hasAi(), () => h`<p class="stock">${icon('agent')}<span><b>In the AI’s notes right now:</b> ${known}.</span></p>`)}
+  ${show((known || line) && hasAi(), () => h`<div class="stock">${icon('agent')}<div>${show(known, () => h`<p><b>In the AI’s notes right now:</b> ${known}.</p>`)}${show(line, () => h`<p class="soft">${plural(line, 'more recording')} ${line === 1 ? 'is' : 'are'} in line. Zoom’s captions miss the Hindi, so the agent listens to the recordings itself, the parts with offers and prices first. On Groq’s free plan that is up to 4 hours of sound a day. Until then the AI has their chat and links.</p>`)}</div></div>`)}
   ${us.length ? h`<ul class="feed">${us.slice(0, 80).map((u) => item(u, used, newest))}</ul>` : empty('No updates yet', 'Post the first one, or add a campaign and the agent reports what it finds.')}`;
 }
 export const actions = {

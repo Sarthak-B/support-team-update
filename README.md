@@ -15,7 +15,8 @@ The campaign in the pictures is made up.
 - **Campaigns.** Give it a page link. The agent reads the whole page, including popups, pictures and the checkout it leads to, then writes a brief: offers, bonuses, who gets what, what customers are likely to misread, and the questions they will ask.
 - **Said live, not on the page.** After each webinar the agent goes through the Zoom captions and chat, and lists what was promised live but isn't written anywhere.
 - **Questions.** What only a senior can answer, asked before the session where possible. Answered once, it works for everyone.
-- **Updates and past queries.** Marketing posts a change and replies use it at once. Old chat exports are turned into patterns that help predict the next campaign's questions.
+- **Updates.** What the team posts and what the agent finds: sessions it went through, pages that changed. The AI answers from all of it from that moment, even when a question doesn't mention it, and the screen shows how many replies used each one.
+- **Past queries.** Old chat exports are turned into patterns that help predict the next campaign's questions.
 
 ## How it works
 
@@ -28,7 +29,7 @@ The campaign in the pictures is made up.
 | Captions, chat and recordings | Zoom's API |
 | Everything the team knows | The `data` branch of this repo, encrypted |
 
-Zoom's captions often can't follow a mix of Hindi and English. When that happens, the agent listens to the recording itself with Groq's Whisper and uses that instead.
+Zoom's captions often can't follow a mix of Hindi and English. When that happens, the agent listens to the recording itself with Groq's Whisper and uses that instead. It takes the ten-minute pieces with offers, prices and posted links first, so support knows what was promised before the rest has been heard.
 
 There is no server to look after.
 

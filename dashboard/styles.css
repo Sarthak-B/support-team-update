@@ -183,7 +183,7 @@ details.q { border-top: 1px solid var(--line); } details.q summary { display: fl
 .feed > li { display: grid; grid-template-columns: 34px minmax(0, 1fr); gap: 12px; padding: 15px 0; border-top: 1px solid var(--line); } .feed .face { width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; background: var(--raise); font: 700 13px/1 var(--display); color: var(--lit); } .feed .text { white-space: pre-line; max-width: 74ch; }
 .use { display: flex; align-items: flex-start; gap: 7px; margin-top: 10px; color: var(--soft); font-size: 13.5px; } .use .i { width: 17px; height: 17px; margin-top: 2px; color: var(--lit); stroke-width: 2.2; } .use b { color: var(--ink); font-weight: 600; }
 .learned { display: grid; gap: 6px; margin-top: 10px; padding: 1px 0 1px 13px; border-left: 3px solid var(--live); max-width: 74ch; color: var(--soft); font-size: 14.5px; }
-.stock { display: flex; gap: 11px; align-items: flex-start; padding: 0 0 18px; color: var(--ink); max-width: 84ch; } .stock .i { color: var(--lit); margin-top: 1px; }
+.stock { display: flex; gap: 11px; align-items: flex-start; padding: 0 0 18px; max-width: 86ch; } .stock .i { color: var(--lit); margin-top: 1px; } .stock p + p { margin-top: 5px; }
 .composer { padding: 18px; border-radius: 18px; background: var(--panel); border: 1px solid var(--line); display: grid; gap: 12px; margin-bottom: 26px; }
 .theme { display: grid; grid-template-columns: minmax(0, 1fr) 150px auto; gap: 4px 20px; align-items: center; padding: 14px 0; border-top: 1px solid var(--line); } .bar { height: 8px; border-radius: 4px; background: var(--raise); overflow: hidden; } .bar i { display: block; height: 100%; border-radius: 4px; background: var(--go); }
 

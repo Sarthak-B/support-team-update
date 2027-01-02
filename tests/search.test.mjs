@@ -98,17 +98,19 @@ test('a page that changed: the AI knows what it says now and what it said before
 test('"kal ke webinar mein kya bataya" is answered from that whole session', () => {
   const db = desk();
   const hear = (id, title, day, about, text) => { db.session[id] = { id, campaign: '', title, start: ist(day, '19:30'), minutes: 90, status: 'done' }; db.heard[id] = { id, about: [about], points: [{ t: 60, k: 'agenda', text: 'He taught funnels.' }, { t: 120, k: 'offer', text }] }; };
-  hear('a', 'Onboarding Webinar', '02', 'Setting up the account.', 'Everyone gets a setup call.'); hear('b', 'Onboarding Webinar', '04', 'Connecting a domain.', 'Domain help is free this month.'); hear('c', 'Growth Class', '03', 'Running ads.', 'The ads checklist is free.');
+  hear('a', 'Welcome Class', '02', 'Setting up the account.', 'Everyone gets a setup call.'); hear('b', 'Welcome Class', '04', 'Connecting a domain.', 'Domain help is free this month.'); hear('c', 'Growth Class', '03', 'Running ads.', 'The ads checklist is free.');
   const first = (q) => ask(db, q).slice(0, 2).map((n) => (n.type === 'digest' ? n.session : n.type));
   assert.equal(first('kal ke webinar me kya bataya?')[0], 'b'); assert.equal(first('what was covered in the last webinar')[0], 'b'); assert.equal(first('growth class me kya sikhaya')[0], 'c');
-  assert.deepEqual(first('onboarding webinar mein kya bataya tha').sort(), ['a', 'b']);
-  assert.match(told(db, 'kal ke webinar me kya bataya?'), /^\[1\] \(said live on 4 Jan; Onboarding Webinar\) “Onboarding Webinar”, .*About: Connecting a domain\. Main points: Domain help is free this month\./);
+  assert.deepEqual(first('welcome class mein kya bataya tha').sort(), ['a', 'b']);
+  assert.match(told(db, 'kal ke webinar me kya bataya?'), /^\[1\] \(said live on 4 Jan; Welcome Class\) “Welcome Class”, .*About: Connecting a domain\. Main points: Domain help is free this month\./);
   assert.notEqual(first('sir ne webinar me kya bola tha studio free hai?')[0], 'digest'); assert.ok(!ask(db, 'sir ne webinar me kya bola tha studio free hai?')[0].key.startsWith('d:'), 'one thing he said is answered from that point');
 });
 test('said in every session: the newest one is used, once', () => {
   const db = desk(); delete db.heard.s1; delete db.script.s1;
-  for (const [i, day] of ['28', '30', '04'].entries()) { const id = `w${i}`; db.session[id] = { id, campaign: '', title: 'Onboarding Webinar', start: day === '04' ? ist('04', '19:30') : `2026-12-${day}T19:30:00+05:30`, minutes: 60, status: 'done' }; db.heard[id] = { id, about: [], points: [{ t: 50, k: 'offer', text: day === '04' ? 'New members get a free setup call within 7 days.' : 'New members get a free setup call in 7 days.' }] }; }
+  for (const [i, day] of ['28', '30', '04'].entries()) { const id = `w${i}`; db.session[id] = { id, campaign: '', title: 'Welcome Class', start: day === '04' ? ist('04', '19:30') : `2026-12-${day}T19:30:00+05:30`, minutes: 60, status: 'done' }; db.heard[id] = { id, about: [], points: [{ t: 50, k: 'offer', text: day === '04' ? 'New members get a free setup call within 7 days.' : 'New members get a free setup call in 7 days.' }] }; }
   const calls = ask(db, 'setup call free hai kya').filter((n) => n.type === 'heard'); assert.equal(calls.length, 1); assert.equal(calls[0].session, 'w2');
+  // said in other words in an older edition of the same webinar: the newest edition still comes first
+  db.heard.w0.points[0].text = 'Setup call is free, setup call free for all.'; db.heard.w1.points = []; assert.equal(ask(db, 'setup call free hai kya').find((n) => n.type === 'heard').session, 'w2');
 });
 test('an answer prepared before an update about the same thing isn’t offered as ready', () => {
   const db = desk();
@@ -136,6 +138,12 @@ test('which update, session or page a reply rested on', () => {
   const db = desk(); db.update.t = { id: 't', campaign: 'five', kind: 'team', text: 'Studio form is open.', by: 'Isha', at: ist('04') };
   db.brief.five = { id: 'five', made_at: ist('04'), fine_print: [{ point: 'Studio storage is extra', src: ['h:s1:0', 'u:t'] }] }; const notes = notesOf(db, { now: NOW }); const of = (type) => sourcesOf(notes.find((n) => n.type === type));
   assert.deepEqual([of('update'), of('heard'), of('hostchat'), of('pagefact'), of('fact').sort(), of('calendar')], [['u:t'], ['s:s1'], ['s:s1'], ['p:reg'], ['s:s1', 'u:t'], []]);
+});
+test('the AI is told which words were misheard, and which sessions nobody has gone through', () => {
+  const db = desk(); const line = (type) => { const n = notesOf(db, { now: NOW }).find((x) => x.type === type); return noteLine(n, 1, db); };
+  assert.ok(!/rough/.test(line('heard') + line('script'))); db.script.s1.unclear = true; assert.match(line('heard'), /said live on 3 Jan at 1:12:40, rough captions/); assert.match(line('script'), /rough captions/);
+  db.script.s1.ears = { all: [0, 4200], heard: [4200], left: true }; db.script.s1.passages[0].rec = true; assert.ok(!/rough/.test(line('heard') + line('script')), 'the recording itself was heard here');
+  assert.ok(!/isn’t in these notes/.test(line('calendar'))); delete db.heard.s1; assert.match(told(db, 'launch lab session kab hua tha'), /What was said in it isn’t in these notes yet/);
 });
 test('brief codes lead back to the exact words', () => {
   const db = desk();

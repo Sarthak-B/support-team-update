@@ -10,7 +10,8 @@ const out = path.resolve(import.meta.dirname, '../out'); fs.mkdirSync(out, { rec
 const look = process.argv[2] || 'dark'; const only = process.argv.slice(3);
 const SIZES = { phone: [390, 844], small: [360, 640], tablet: [820, 1180], laptop: [1280, 800], desktop: [1600, 1000], wide: [2200, 1200] };
 const gh = new FakeGitHub(); await fill(gh, { dataKey: newDataKey() });
-const groq = async () => ({ found: 'yes', reply: [{ t: 'Haan ji, jo log live attend kiye the unko Studio ka access 6 mahine ke liye free mil raha hai.', s: [1] }, { t: 'Bas storage alag se lena hoga.', s: [1] }, { t: 'Access form Monday raat 11 baje tak open hai: https://sb.flexifunnels.com/sample-studio-access', s: [2] }], know: ['The free access was only said live. It isn’t on the page.', 'Check that they attended live. Replay viewers aren’t confirmed yet.'], ask: '', look: '' });
+const at = (b, re) => +(b.messages.at(-1).content.match(new RegExp(`^\\[(\\d+)\\].*${re}`, 'm')) || [])[1] || 1;
+const groq = async (b) => ({ found: 'yes', reply: [{ t: 'Haan ji, jo log live attend kiye the unko Studio ka access 6 mahine ke liye free mil raha hai.', s: [at(b, 'Everyone who attended live')] }, { t: 'Bas storage alag se lena hoga.', s: [at(b, 'Everyone who attended live')] }, { t: 'Access form Monday raat 11 baje tak open hai: https://sb.flexifunnels.com/sample-studio-access', s: [at(b, 'Monday 11 PM')] }], know: ['The free access was only said live. It isn’t on the page.', 'Check that they attended live. Replay viewers aren’t confirmed yet.'], ask: '', look: '' });
 const proxy = process.env.HTTPS_PROXY; const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH || '/usr/bin/google-chrome', args: ['--no-sandbox'], ...(proxy ? { proxy: { server: proxy } } : {}) });
 const html = fs.readFileSync(path.resolve(import.meta.dirname, '../../index.html'), 'utf8');
 for (const [name, [width, height]] of Object.entries(SIZES)) {
